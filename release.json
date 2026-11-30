@@ -1,0 +1,21 @@
+{
+  "version": "2.3.14",
+  "distribution": "installers-only",
+  "assets": [
+    {
+      "name": "AssetHive-2.3.14-Windows.msi",
+      "size": 300130304,
+      "sha256": "32683d70f34b2e7df4b148a1f732dcfb2e89248afa816c1be4d155dc3a6425a4"
+    },
+    {
+      "name": "AssetHive-2.3.14-Windows-setup.exe",
+      "size": 301332509,
+      "sha256": "fe58f6b731bb5086f11f63a476e8b5433e90c519b03f1e1c3547800767653772"
+    },
+    {
+      "name": "AssetHive-2.3.14-setup-win64.exe",
+      "size": 256212864,
+      "sha256": "d53a3b8a1f28bb8f1aa9b2b6d441147e7750619be0947eafa986592889f64307"
+    }
+  ]
+}
