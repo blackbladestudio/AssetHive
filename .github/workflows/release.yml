@@ -38,6 +38,23 @@ jobs:
         id: preflight
         shell: pwsh
         run: |
+          if (Test-Path release.json) {
+            $manifest = Get-Content release.json -Raw | ConvertFrom-Json
+            if ($manifest.distribution -eq 'installers-only') {
+              if ("v$($manifest.version)" -ne $env:RELEASE_TAG) { throw 'Release manifest version mismatch' }
+              if ($manifest.sourceCommit -notmatch '^[0-9a-f]{40}$') { throw 'Missing source commit identity' }
+              $expected = @('Windows.msi','Windows-setup.exe','setup-win64.exe') | ForEach-Object { "AssetHive-$($manifest.version)-$_" }
+              if ($manifest.assets.Count -ne 3) { throw 'Expected three installers' }
+              if (@($manifest.assets.name | Sort-Object -Unique).Count -ne 3) { throw 'Duplicate installer names' }
+              foreach ($asset in $manifest.assets) {
+                if ($asset.name -notin $expected -or $asset.size -lt 1MB -or $asset.sha256 -notmatch '^[0-9a-f]{64}$') { throw 'Invalid installer manifest' }
+                if (-not (Select-String -LiteralPath SHA256SUMS -SimpleMatch "$($asset.sha256)  $($asset.name)" -Quiet)) { throw 'Checksum manifest mismatch' }
+              }
+              "publish_needed=false" >> $env:GITHUB_OUTPUT
+              Write-Host 'Installer-only release manifest verified; publishing uses prebuilt verified installers.'
+              exit 0
+            }
+          }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           node scripts/verify-release-source.cjs --tag "$env:RELEASE_TAG" --check-published
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

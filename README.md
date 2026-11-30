@@ -1,5 +1,7 @@
 # AssetHive
 
+从 2.3.14 起，此仓库通过 [Releases](https://github.com/blackbladestudio/AssetHive/releases) 发布安装包，新增应用源码在私有仓维护。`main` 保存连续的发行记录，版本标签不移动；`release.json` 和 `SHA256SUMS` 用于核对安装包与对应源码提交身份。仓库中保留的应用源码为此前公开版本，GitHub 自动生成的 Source code 压缩包不是最新版应用源码。
+
 一个类似 Bridge 的本地 3D 资产管理器，为 Unreal Engine 工作流而设计。它可以扫描本地资产库、管理材质 / 贴图 / HDRI / 3D 模型等资源，并一键导入到 UE 项目中。
 
 项目由两部分组成：
