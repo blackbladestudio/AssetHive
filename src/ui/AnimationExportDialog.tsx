@@ -32,6 +32,8 @@ export function AnimationExportDialog({ assets, settings, connected, connectionM
   const [allowEngineCompressionFallback, setAllowEngineCompressionFallback] = useState(saved.allowEngineCompressionFallback);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState({ percent: 0, message: '' });
+  const [logFile, setLogFile] = useState('');
+  const [logError, setLogError] = useState('');
   const [error, setError] = useState('');
   const [result, setResult] = useState<ResultRow[] | null>(null);
   useEffect(() => window.arkhive.onExportProgress(setProgress), []);
@@ -110,25 +112,27 @@ export function AnimationExportDialog({ assets, settings, connected, connectionM
 
   async function send() {
     if (busy || blocked || !connected) return;
-    setBusy(true); setError(''); setResult(null); setProgress({ percent: 0, message: '' });
+    setBusy(true); setLogFile(''); setLogError(''); setError(''); setResult(null); setProgress({ percent: 0, message: '' });
     const effectiveSkeletons = Object.fromEntries(groups.map(group => [group.key, String(skeletons[group.key] ?? group.fallback).trim()]));
     const animationExport = { targetFolders, skeletons: effectiveSkeletons, enableRootMotion, forceRootLock, showImportDialog, allowEngineCompressionFallback };
     const projectKey = engineProject.replaceAll('\\', '/').toLowerCase();
-    const preferences = { skeletons: { ...saved.skeletons, ...effectiveSkeletons }, enableRootMotion, forceRootLock, showImportDialog, allowEngineCompressionFallback,
+    const preferences = { skeletons: saved.skeletons, enableRootMotion, forceRootLock, showImportDialog, allowEngineCompressionFallback,
       projectFolders: { ...settings.animationUnrealExport?.projectFolders, ...(projectKey ? { [projectKey]: targetFolders } : {}) } };
     try {
       await onSaveSettings({ animationUnrealExport: preferences });
       const reply = await window.arkhive.exportToUnreal({ assetIds: assets.map(asset => asset.id), options: { ...settings, unrealProjectPath: engineProject || settings.unrealProjectPath, animationExport } });
+      setLogFile(reply.logFile || '');
+      setLogError(reply.logError || '');
       if (!reply.animationResult) throw new Error(reply.message);
       setResult(reply.animationResult.entries);
       onCompleted?.();
-      const remembered = { ...saved.skeletons, ...effectiveSkeletons };
+      const successful: Record<string, string> = {};
       for (const entry of reply.animationResult.entries) {
         const character = plan.find(row => row.assetId === entry.key)?.characterKey;
-        if (entry.status === 'success' && character && entry.skeletonPath) remembered[character] = entry.skeletonPath;
+        if (entry.status === 'success' && character) successful[character] = entry.skeletonPath || effectiveSkeletons[character];
       }
-      setSkeletons(remembered);
-      await onSaveSettings({ animationUnrealExport: { ...preferences, skeletons: remembered } });
+      setSkeletons(current => ({ ...current, ...successful }));
+      await onSaveSettings({ animationUnrealExport: { ...preferences, skeletons: { ...saved.skeletons, ...successful } } });
       if (!reply.ok) setError(reply.message);
     } catch (reason) { setError(String(reason instanceof Error ? reason.message : reason).replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')); }
     finally { setBusy(false); }
@@ -189,6 +193,8 @@ export function AnimationExportDialog({ assets, settings, connected, connectionM
           </div>;
         })}</div>
         {!connected && <p className="suit-export-error">{connectionMessage || t('Unreal Engine 未连接：请打开目标工程并启用 AssetHive 插件，连接后即可发送。', 'Unreal Engine is not connected. Open the target project with the AssetHive plugin enabled, then send.')}</p>}
+        {logFile && <button type="button" className="browse-btn" title={logFile} onClick={() => void window.arkhive.openFolder(logFile)}>{t('打开本次发送日志', 'Open send log')}</button>}
+        {logError && <p className="suit-export-error">{t('本地日志写入失败', 'Could not write local log')} · {logError}</p>}
         {error && <p className="suit-export-error">{error}</p>}
       </div>
       <footer className="suit-export-footer">

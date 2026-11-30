@@ -20,7 +20,7 @@ const { Buffer } = require("node:buffer");
 const fsSync = require("node:fs");
 const { transactionalFs: fs, protectFile, commitFileTransaction, withFileTransaction, recoverFileTransactions } = require("./services/assetFileTransaction");
 const { execFile } = require("node:child_process");
-const { app, BrowserWindow, WebContentsView, crashReporter, ipcMain, dialog, shell, clipboard, nativeImage, powerMonitor } = require("electron");
+const { app, BrowserWindow, View, WebContentsView, crashReporter, ipcMain, dialog, shell, clipboard, nativeImage, powerMonitor } = require("electron");
 const { createScanSchedule, CHANGE_CHECK_INTERVAL_MS } = require("./services/scanSchedule");
 const { recordLibraryChanges } = require("./services/libraryChanges");
 const { createLibraryChangeMaintenance } = require("./services/libraryChangeRetention");
@@ -99,7 +99,7 @@ const { refreshCharacterTriangleMetrics } = require("./services/characterModelMe
 const { activeCharacterFiles, componentParentId, characterModelPreviewComponents: listCharacterComponents } = require("../shared/characterComponents.mjs");
 const { sendSuitJob, refreshSuitStatus, isCharacterUEAsset } = require("./services/characterSuitExport");
 const { sendAnimationJob, isAnimationUEAsset } = require("./services/animationUnrealExport");
-const { persistAnimationExport, getAnimationUnrealStatus } = require('./services/animationActivity');
+const { writeAnimationSendLog, persistAnimationExport, getAnimationUnrealStatus } = require('./services/animationActivity');
 const { listAnimationUnrealFolders } = require('./services/animationUnrealFolders');
 const { existingAnimationTargets } = require('./services/animationCheckout');
 const { parseAnimationLabels } = require("../shared/animationUnrealExport.mjs");
@@ -139,7 +139,7 @@ function showMainWindow() {
   // A second launch must not revive a process already shutting down.
   if (quitting) return;
   const win = BrowserWindow.getAllWindows().find((window) => !window.isDestroyed());
-  if (!win) return;
+  if (!win || win.getOpacity() === 0) return;
   if (win.isMinimized()) win.restore();
   // Startup will show the window as soon as there is content to display.
   if (win.isVisible()) win.focus();
@@ -995,6 +995,24 @@ async function persistLocalAnimationPreview(assetId, sourcePath) {
   return dest ? normalizePath(dest) : "";
 }
 
+async function animationCoverRig(asset, modelPath) {
+  const { ANIMATION_RIG_ROOT, chooseAnimationPreviewRig } = require("../shared/animationPreviewRig.mjs");
+  const auto = await require("./services/animationPreviewRig").resolveAnimationPreviewRig({
+    rigRoot: ANIMATION_RIG_ROOT, animationPath: modelPath, gameTagId: asset.animationGameTag?.id
+  });
+  const rig = chooseAnimationPreviewRig({ skeletonPath: asset.previewSkeletonPath, skeletalMeshPath: asset.previewSkeletalMeshPath }, auto);
+  return rig.skeletalMeshPath || rig.skeletonPath;
+}
+
+async function getAnimationCover(modelPath) {
+  const key = normalizeComparePath(modelPath);
+  const asset = index.find(item => item.assetType === "animation" && item.metaPath && normalizeComparePath(item.metaPath) === key);
+  if (!asset) return null;
+  const rigPath = await animationCoverRig(asset, modelPath);
+  const preview = await getSharedDerivedCache().animationPreview(modelPath, rigPath);
+  return preview ? { ...preview, rigPath } : null;
+}
+
 async function cacheAnimationPreview(payload) {
   const assetId = String(payload?.assetId || "").trim();
   const modelPath = String(payload?.modelPath || "").trim();
@@ -1008,8 +1026,10 @@ async function cacheAnimationPreview(payload) {
   const modelKey = normalizeComparePath(modelPath);
   const matches = asset => asset?.id === assetId && asset.source === "custom" && asset.assetType === "animation"
     && asset.metaPath && normalizeComparePath(asset.metaPath) === modelKey;
-  if (!index.some(matches)) return "";
-  const file = await getSharedDerivedCache().saveAnimationPreview(modelPath, key, Buffer.from(bytes));
+  const asset = index.find(matches);
+  if (!asset) return "";
+  const rigPath = await animationCoverRig(asset, modelPath);
+  const file = await getSharedDerivedCache().saveAnimationPreview(modelPath, key, Buffer.from(bytes), rigPath);
   if (!file || generation !== librarySelectionGeneration || recycleInProgress || !index.some(matches)) return "";
   return normalizePath(file);
 }
@@ -5434,6 +5454,7 @@ async function importCustomAsset(payload, sender) {
       {
         at: now,
         action: "import",
+        ...(isAnimationImport ? { actor: { host: os.hostname(), user: os.userInfo().username } } : {}),
         sourcePath: sourcePath || String(payload?.sourcePath || "").trim(),
         previousFingerprint: "",
         nextFingerprint: contentIdentity.contentFingerprint
@@ -6495,6 +6516,7 @@ async function updateCustomAssetFiles(payload, sender) {
     ...(Array.isArray(meta.importHistory) ? meta.importHistory : []).slice(-49),
     {
       at: identityUpdatedAt,
+      ...(isAnimationAssetType(nextAssetType) ? { actor: { host: os.hostname(), user: os.userInfo().username } } : {}),
       action: payload?.dedupeAction === "update" ? "update" : "edit",
       sourcePath: String(payload?.sourcePath || "").trim(),
       previousFingerprint: String(previousIdentity.contentFingerprint || "").trim(),
@@ -8511,14 +8533,31 @@ function createWindow() {
   });
 
   const rendererLoadStartedAt = Date.now();
+  const verifyBrandFrame = process.platform === "win32";
   const showWindow = () => {
-    if (!quitting && !win.isDestroyed() && !win.isVisible() && !win.isMinimized()) win.show();
+    if (quitting || win.isDestroyed()) return;
+    const wasTransparent = verifyBrandFrame && win.getOpacity() === 0;
+    if (wasTransparent) win.setOpacity(1);
+    if (win.isMinimized()) return;
+    if (!win.isVisible()) win.show();
+    else if (wasTransparent) win.focus();
   };
   const startupView = createStartupView({
-    WebContentsView, mainWindow: win, language: settings.uiLanguage,
+    View, WebContentsView, mainWindow: win, language: settings.uiLanguage, verifyBrandFrame,
     onLoaded: () => {
-      showWindow();
       writeLog("INFO", "startup view loaded", { durationMs: Date.now() - rendererLoadStartedAt });
+      if (verifyBrandFrame) {
+        if (quitting || win.isDestroyed() || win.isMinimized()) return;
+        // A fully hidden window cannot composite the child view on Windows.
+        win.setOpacity(0);
+        win.showInactive();
+      } else showWindow();
+    },
+    onFirstFrame: painted => {
+      writeLog(painted ? "INFO" : "WARN",
+        painted ? "startup view first frame" : "startup view first frame not reported",
+        { durationMs: Date.now() - rendererLoadStartedAt });
+      if (verifyBrandFrame && painted) showWindow();
     },
     onError: error => writeLog("WARN", "startup animation load failed", { message: error.message })
   });
@@ -8535,11 +8574,13 @@ function createWindow() {
   win.webContents.once("render-process-gone", finishStartup);
 
   let uiMounted = false;
+  let rendererStarted = false;
   let coldStartupScanned = false;
   let startupLibraryReady = null;
   let startupScanResult;
   const reportStartupMilestone = (event, payload) => {
     if (event.sender !== win.webContents || !["preload-ready", "modules-ready", "ui-mounted"].includes(payload?.stage)) return;
+    if (payload.stage === "preload-ready" && !rendererStarted) return;
     const durationMs = Date.now() - rendererLoadStartedAt;
     diagnostics.recordEvent("renderer startup milestone", { stage: payload.stage, durationMs });
     writeLog("INFO", "renderer startup milestone", { stage: payload.stage, durationMs, navigation: payload.navigation });
@@ -8571,12 +8612,13 @@ function createWindow() {
     if (!quitting && !win.isDestroyed() && index.length > 0) await filterRecycledIndex(8, 1200);
   };
   const loadRenderer = async () => {
-    // Give the local startup page the first visible frame before loading the app.
+    // Give the local startup page a chance to paint before reading the library.
     await startupView.ready;
     if (quitting || win.isDestroyed()) return;
     startupLibraryReady = loadStartupLibrary().catch(error => {
       writeLog("WARN", "initial library load failed", { message: error?.message });
     });
+    rendererStarted = true;
     const devServerUrl = process.env.VITE_DEV_SERVER_URL || (!app.isPackaged ? "http://127.0.0.1:5173" : "");
     if (devServerUrl) {
       writeLog("INFO", "load renderer url", { url: devServerUrl });
@@ -8597,11 +8639,11 @@ function createWindow() {
   });
 
   win.webContents.on("did-finish-load", () => {
-    writeLog("INFO", "did-finish-load", { durationMs: Date.now() - rendererLoadStartedAt });
+    if (rendererStarted) writeLog("INFO", "did-finish-load", { durationMs: Date.now() - rendererLoadStartedAt });
   });
 
   win.webContents.on("did-fail-load", async (_, errorCode, errorDescription, validatedURL, isMainFrame) => {
-    if (!isMainFrame || errorCode === -3 || quitting) return;
+    if (!rendererStarted || !isMainFrame || errorCode === -3 || quitting) return;
     finishStartup();
     showWindow();
     writeLog("ERROR", "did-fail-load", { errorCode, errorDescription, validatedURL });
@@ -8956,7 +8998,8 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle("animation:getGameTagOptions", async () => {
-    const liveProject = tcpClient.diagnostic?.state === "ready" ? tcpClient.diagnostic.projectPath : "";
+    const liveProject = tcpClient.diagnostic?.state === "ready"
+      ? tcpClient.diagnostic.projectPath || await resolveLiveEditorProjectPath().catch(() => "") : "";
     return require("./services/animationGameTagOptions").loadAnimationGameTagOptions([settings.unrealProjectPath, liveProject]);
   });
 
@@ -9638,7 +9681,24 @@ app.whenReady().then(async () => {
       activeExportCalls--;
     }
   };
-  ipcMain.handle("assets:exportToUnreal", (event, payload) => handleAssetExport(event, payload, "unreal"));
+  ipcMain.handle("assets:exportToUnreal", async (event, payload) => {
+    if (!payload?.options?.animationExport) return handleAssetExport(event, payload, "unreal");
+    const assets = (payload.assetIds || []).map(id => index.find(asset => asset.id === id) || { id, name: id });
+    let result;
+    try {
+      result = await handleAssetExport(event, payload, "unreal");
+    } catch (error) {
+      result = { ok: false, message: error.message || String(error) };
+    }
+    try {
+      result.logFile = await writeAnimationSendLog(path.join(getPersistentCacheRoot(), "AnimationSendLogs"),
+        payload.options.unrealProjectPath || "", assets, result);
+    } catch (error) {
+      result.logError = error.message || String(error);
+      writeLog("WARN", "Animation send log write failed", { message: result.logError });
+    }
+    return result;
+  });
   ipcMain.handle("assets:exportToBlender", (event, payload) => handleAssetExport(event, payload, "blender"));
 
   ipcMain.handle("assets:openFolder", async (_, assetPath) => {
@@ -9729,6 +9789,19 @@ app.whenReady().then(async () => {
     return result.canceled ? [] : result.filePaths;
   });
 
+  ipcMain.handle("animation:pickImportFiles", async () => {
+    const historyFile = path.join(getPersistentCacheRoot(), "last-animation-import-folder.txt");
+    const previous = await fs.readFile(historyFile, "utf8").catch(() => "");
+    const result = await dialog.showOpenDialog({
+      defaultPath: previous ? await folderPickerPath(previous) : undefined,
+      properties: ["openFile", "multiSelections"],
+      filters: [{ name: "Animation FBX", extensions: ["fbx"] }]
+    });
+    if (result.canceled || !result.filePaths.length) return [];
+    await fs.writeFile(historyFile, path.dirname(result.filePaths[0]), "utf8").catch(error => console.warn("Animation picker history:", error.message));
+    return result.filePaths;
+  });
+
   ipcMain.handle("assets:pickFile", async (_, kind) => {
     const normalizedKind = String(kind || "any").trim().toLowerCase();
     let filters = [];
@@ -9802,7 +9875,7 @@ app.whenReady().then(async () => {
     return targetPath;
   });
 
-  ipcMain.handle("assets:getAnimationPreview", (_, modelPath) => getSharedDerivedCache().animationPreview(String(modelPath || "")));
+  ipcMain.handle("assets:getAnimationPreview", (_, modelPath) => getAnimationCover(String(modelPath || "")));
   ipcMain.handle("assets:cacheAnimationPreview", async (_, payload) => {
     if (recycleInProgress) return "";
     try {
@@ -10455,7 +10528,7 @@ app.whenReady().then(async () => {
     }
     const resolvedPath = path.resolve(targetPath);
     if (/\.fbx$/i.test(resolvedPath)) {
-      const preview = await getSharedDerivedCache().animationPreview(resolvedPath);
+      const preview = await getAnimationCover(resolvedPath);
       return preview?.path || targetPath;
     }
     // Character TGA previews have a dedicated decoder. Avoid first sending them

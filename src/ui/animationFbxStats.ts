@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import type { AnimationFbxStats } from "./animationRules";
 import {
+  FBX_TIME_MODE_FPS,
   countFootPlants,
   inferFrameRateFromTrackTimes,
   isAsciiFbxBuffer,
@@ -11,7 +12,7 @@ import {
   scoreFootName
 } from "./animationFbxAnalyze";
 import { getPreviewUrl } from "./previewUrl";
-import { readFbxUnitScale, readFbxUpAxis, sampleMonsterRoot } from './animationMonsterRules';
+import { readFbxGlobalScalar, readFbxUnitScale, readFbxUpAxis, sampleMonsterRoot } from './animationMonsterRules';
 
 const statsCache = new Map<string, Promise<AnimationFbxStats>>();
 
@@ -46,11 +47,16 @@ async function readAnimationFbxStats(filePath: string, skeletonPath = ""): Promi
   const clip = clips[0] || null;
   const unitScale = readFbxUnitScale(buffer) ?? Number(object.userData?.unitScaleFactor);
   const centimetersPerUnit = Number.isFinite(unitScale) && unitScale > 0 ? unitScale : 1;
-  const asciiRate = isAsciiFbxBuffer(buffer) ? readAsciiFbxFrameRate(new TextDecoder("latin1").decode(buffer)) : { timeModeFps: null, customFps: null };
+  const ascii = isAsciiFbxBuffer(buffer);
+  const mode = ascii ? null : readFbxGlobalScalar(buffer, 'TimeMode');
+  const rate = ascii ? readAsciiFbxFrameRate(new TextDecoder("latin1").decode(buffer)) : {
+    timeModeFps: mode === null ? null : FBX_TIME_MODE_FPS[mode],
+    customFps: mode === 14 ? readFbxGlobalScalar(buffer, 'CustomFrameRate') : null
+  };
   const inferredFps = clip ? inferFrameRateFromTrackTimes(clip.tracks) : null;
   const resolved = resolveAnimationFrameRate({
-    headerFps: asciiRate.timeModeFps,
-    customFps: asciiRate.customFps,
+    headerFps: rate.timeModeFps,
+    customFps: rate.customFps,
     inferredFps
   });
   if (!clip) {

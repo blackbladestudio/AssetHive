@@ -17,14 +17,21 @@ async function projectDirectory(candidate) {
 }
 
 async function readProjectOptions(projectDir) {
-  const [weaponRows, monsterRows] = await Promise.all([
+  const [weaponRows, monsterRows, folders] = await Promise.all([
     readDataTableRows(path.join(projectDir, WEAPON_CATEGORY_TABLE)).catch(() => null),
-    readDataTableRows(path.join(projectDir, MONSTER_PROTOTYPE_TABLE)).catch(() => null)
+    readDataTableRows(path.join(projectDir, MONSTER_PROTOTYPE_TABLE)).catch(() => null),
+    fs.readdir(path.join(projectDir, "Content/Characters/Hero/Asset_PJZ/Male_01/Animation"), { withFileTypes: true }).catch(() => [])
   ]);
-  if (!weaponRows && !monsterRows) return null;
+  const heroWeapons = folders.filter(entry => entry.isDirectory()).flatMap(entry => {
+    const match = /^WP\d+_(.+)$/i.exec(entry.name);
+    return match ? [match[1].toLowerCase()] : [];
+  });
+  if (!weaponRows && !monsterRows && !heroWeapons.length) return null;
+  const fallback = !weaponRows || !monsterRows ? await readSnapshot() : null;
   return {
-    weapons: weaponOptionsFromRows(weaponRows || []),
-    monsters: monsterOptionsFromRows(monsterRows || []),
+    weapons: weaponRows ? weaponOptionsFromRows(weaponRows) : fallback.weapons,
+    monsters: monsterRows ? monsterOptionsFromRows(monsterRows) : fallback.monsters,
+    heroWeapons,
     source: projectDir,
     partial: !weaponRows || !monsterRows
   };
@@ -34,6 +41,7 @@ async function readSnapshot() {
   try {
     const snapshot = JSON.parse(await fs.readFile(SNAPSHOT_PATH, "utf8"));
     return {
+      heroWeapons: Array.isArray(snapshot.heroWeapons) ? snapshot.heroWeapons : [],
       weapons: Array.isArray(snapshot.weapons) ? snapshot.weapons : [],
       monsters: Array.isArray(snapshot.monsters) ? snapshot.monsters : [],
       source: "",

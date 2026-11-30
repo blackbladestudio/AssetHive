@@ -6,7 +6,9 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { getPreviewUrl } from "./previewUrl";
 import { AnimationMotionPanel } from "./AnimationMotionPanel";
 import { isWindowForeground, subscribeToWindowForeground } from "./windowForeground";
-import { analyzeRootMotion, findRootMotionBone, rootMotionAt, type RootMotionAnalysis } from "./animationRootMotion";
+import { analyzeRootMotion, findRootMotionBone, rootMotionAt, rootTrajectoryDots, type RootMotionAnalysis } from "./animationRootMotion";
+
+import type { MotionTarget } from "./animationMonsterRules";
 
 type AnimationPreviewProps = {
   filePath: string;
@@ -20,7 +22,9 @@ type AnimationPreviewProps = {
   missingMeshLabel: string;
   onMotionCapture?: (capture: () => Promise<Blob | null>) => Promise<void>;
   captureOnly?: boolean;
+  showRootTrajectory?: boolean;
   onCaptureFinished?: () => void;
+  motionTarget?: MotionTarget | null;
   motionDetailsHost?: HTMLElement | null;
   language?: "zh" | "en";
 };
@@ -327,8 +331,10 @@ export function AnimationPreview({
   missingMeshLabel,
   onMotionCapture,
   captureOnly = false,
+  showRootTrajectory = false,
   onCaptureFinished,
   motionDetailsHost,
+  motionTarget,
   language = "zh"
 }: AnimationPreviewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -340,6 +346,7 @@ export function AnimationPreview({
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "failed">("idle");
   const [playing, setPlaying] = useState(true);
   const [clipName, setClipName] = useState("");
+  const [failedRigFile, setFailedRigFile] = useState("");
   const [missingMesh, setMissingMesh] = useState(false);
   const [rootMotionEnabled, setRootMotionEnabled] = useState(true);
   const rootMotionEnabledRef = useRef(true);
@@ -376,6 +383,7 @@ export function AnimationPreview({
     const abort = new AbortController();
     let disposeLoaded: (() => void) | null = null;
     setStatus("loading");
+    setFailedRigFile("");
     setPlaying(true);
     playingRef.current = true;
     setClipName("");
@@ -393,11 +401,12 @@ export function AnimationPreview({
           disposeObject(animationObject);
           return;
         }
-        const visualSource = captureOnly && countRenderableMeshes(animationObject) > 0 ? "" : meshSource || skeletonSource;
+        const visualSource = meshSource || skeletonSource;
         let visual: THREE.Group;
         try {
           visual = visualSource ? await loadFbx(visualSource, signal) : animationObject;
         } catch (error) {
+          if (!cancelled) setFailedRigFile(visualSource.split(/[\\/]/).pop() || visualSource);
           disposeObject(animationObject);
           throw error;
         }
@@ -407,7 +416,7 @@ export function AnimationPreview({
           return;
         }
         applyFbxDisplayScale(visual);
-        if (visual !== animationObject) {
+        if (visualSource && visual !== animationObject) {
           applyFbxDisplayScale(animationObject);
         }
         const mannequin = applyMannequinMaterial(visual);
@@ -451,6 +460,23 @@ export function AnimationPreview({
         // Sample in the displayed coordinate system (including FBX unit scale
         // and rig alignment), before stage/camera compensation.
         const rootStart = rootBone?.getWorldPosition(new THREE.Vector3()) || new THREE.Vector3();
+        const trajectory = showRootTrajectory && rootAnalysis
+          ? new THREE.Points(
+            new THREE.BufferGeometry().setFromPoints(rootTrajectoryDots(rootAnalysis, bounds.inPlace.max.y - bounds.inPlace.min.y)),
+            new THREE.ShaderMaterial({
+              uniforms: { dotSize: { value: 4 * Math.min(window.devicePixelRatio || 1, 2) } },
+              vertexShader: "uniform float dotSize; void main(){ gl_PointSize = dotSize; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+              fragmentShader: "void main(){ if(distance(gl_PointCoord, vec2(0.5)) > 0.5) discard; gl_FragColor = vec4(0.08, 0.48, 1.0, 1.0); }",
+              depthTest: false, depthWrite: false
+            })
+          ) : null;
+        if (trajectory) {
+          trajectory.position.copy(rootStart);
+          trajectory.position.x -= bounds.start.x;
+          trajectory.position.z -= bounds.start.z;
+          trajectory.renderOrder = 2;
+          scene.add(trajectory);
+        }
         setMotion({ analysis: rootAnalysis, duration: clipDuration });
         seekRef.current = time => {
           if (!mixer || !action) return;
@@ -601,6 +627,7 @@ export function AnimationPreview({
           controls.update();
           renderCapture(delta);
           placeLight(focus.set(followTarget.x, groundY, followTarget.z));
+          if (trajectory) trajectory.visible = rootMotionEnabledRef.current;
           renderer.render(scene, camera);
           if (captureAfterFrames > 0 && !recording) {
             captureAfterFrames -= 1;
@@ -671,8 +698,10 @@ export function AnimationPreview({
           renderer.dispose();
           if (captureOnly) renderer.forceContextLoss();
           renderer.domElement.remove();
+          trajectory?.geometry.dispose();
+          trajectory?.material.dispose();
           helper?.geometry.dispose();
-          if (visual !== animationObject) {
+          if (visualSource && visual !== animationObject) {
             disposeObject(animationObject);
           }
           disposeObject(visual);
@@ -694,7 +723,7 @@ export function AnimationPreview({
       disposeLoaded?.();
       host.replaceChildren();
     };
-  }, [filePath, skeletonPath, skeletalMeshPath, captureOnly]);
+  }, [filePath, skeletonPath, skeletalMeshPath, captureOnly, showRootTrajectory]);
 
   if (captureOnly) return <div className="animation-cover-capture" aria-hidden="true">
     <div ref={hostRef} className="animation-preview-stage" />
@@ -708,12 +737,14 @@ export function AnimationPreview({
       <div ref={hostRef} className="animation-preview-stage" hidden={!showCanvas} />
       {!filePath && emptyLabel ? <div className="animation-preview-empty">{emptyLabel}</div> : null}
       {filePath && status === "loading" && <div className="preview-shimmer" />}
-      {filePath && status === "failed" && <div className="animation-preview-empty">{failedLabel}</div>}
+      {filePath && status === "failed" && <div className="animation-preview-empty">{failedRigFile
+        ? (language === "en" ? `Could not load ${failedRigFile}. Choose the preview mesh.` : `无法加载 ${failedRigFile}，请选择预览 Mesh。`)
+        : failedLabel}</div>}
       {status === "ready" && missingMesh && (
         <div className="animation-preview-empty animation-preview-missing-mesh">{missingMeshLabel}</div>
       )}
       {status === "ready" && (
-        <div className="animation-preview-toolbar">
+        <div className={`animation-preview-toolbar${motionDetailsHost ? " animation-preview-detail-toolbar" : ""}`}>
           <button
             type="button"
             className="animation-preview-toggle"
@@ -723,13 +754,20 @@ export function AnimationPreview({
           >
             {playing ? "❚❚" : "▶"}
           </button>
+          {motionDetailsHost && motion && motion.duration > 0 && <input
+            type="range" min={0} max={motion.duration} step="0.001"
+            value={Math.min(motionTime, motion.duration)}
+            aria-label={language === "en" ? "Preview timeline" : "预览时间轴"}
+            aria-valuetext={`${motionTime.toFixed(2)} / ${motion.duration.toFixed(2)} s`}
+            onChange={event => seekRef.current?.(Number(event.target.value))}
+          />}
           {!motionDetailsHost && clipName ? <span className="animation-preview-clip">{clipName}</span> : null}
           {motionDetailsHost && currentMotion && <span className="animation-root-readout">{language === "en" ? "Displacement" : "位移"} {currentMotion.displacement.toFixed(2)} m · {language === "en" ? "Speed" : "速度"} {currentMotion.speed.toFixed(2)} m/s</span>}
         </div>
       )}
     </div>
     {motionDetailsHost && status === "ready" && motion && createPortal(<AnimationMotionPanel
-      analysis={motion.analysis} duration={motion.duration} time={motionTime} enabled={rootMotionEnabled}
+      analysis={motion.analysis} target={motionTarget} duration={motion.duration} time={motionTime} enabled={rootMotionEnabled}
       language={language} onToggle={toggleRootMotion} onSeek={time => seekRef.current?.(time)}
     />, motionDetailsHost)}</>
   );

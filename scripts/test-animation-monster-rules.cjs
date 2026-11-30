@@ -30,12 +30,12 @@ test('FBX axis reads ASCII and safely rejects absent/malformed settings', () => 
   assert.equal(readFbxUpAxis(buffer('P: "UpAxis", "int", "Integer", "",4')), null);
 });
 
-function binaryAxis(version, axis) {
+function binaryAxis(version, axis, property = 'UpAxis') {
   const wide = version >= 7500, size = wide ? 8 : 4;
   const integer = n => { const b = Buffer.alloc(size); if (wide) b.writeBigUInt64LE(BigInt(n)); else b.writeUInt32LE(n); return b; };
   const string = s => { const b = Buffer.from(s); const length = Buffer.alloc(4); length.writeUInt32LE(b.length); return Buffer.concat([Buffer.from('S'), length, b]); };
   const value = Buffer.alloc(5); value[0] = 73; value.writeInt32LE(axis, 1);
-  const props = Buffer.concat([string('UpAxis'), string('int'), string('Integer'), string(''), value]);
+  const props = Buffer.concat([string(property), string(property === 'TimeMode' ? 'enum' : 'int'), string('Integer'), string(''), value]);
   const node = (name, offset, properties, count, child) => {
     const nameBytes = Buffer.from(name), start = offset + size * 3 + 1 + nameBytes.length + properties.length;
     const children = child ? child(start) : Buffer.alloc(0);
@@ -219,4 +219,36 @@ test('whole-loop check catches fast oscillation hidden by a 0.2 second average',
   const data = trajectory(t => t * 100 + 1 * Math.sin(20 * Math.PI * t));
   assert.ok(data.speedDeviation > .1);
   assert.equal(evaluateMonsterRules('AS_Executor_Alert_Walk', { monsterRoot: { ...data, rotationDeg: 0 } }).find(row => row.id === 'speed').status, 'fail');
+});
+
+test('binary FBX time mode survives sparse tracks and checker target displacement integrates the speed ramp', () => {
+  assert.equal(exportsShim.readFbxGlobalScalar(binaryAxis(7700, 3, 'TimeMode'), 'TimeMode'), 3);
+  for (const stop of [false, true]) {
+    const ramp = { speed: 2, ramp: 1, stop };
+    assert.deepEqual(exportsShim.motionTargetAt(ramp, 0.5), {speed: 1, displacement: stop ? 0.75 : 0.25});
+    assert.deepEqual(exportsShim.motionTargetAt(ramp, 2), {speed: stop ? 0 : 2, displacement: stop ? 1 : 3});
+  }
+});
+
+test('missing paired animations retain independent speed/displacement targets and checks', () => {
+  for (const stop of [false, true]) {
+    const file = `AS_Executor_Alert_Walk_${stop ? 'Stop' : 'Start'}.fbx`;
+    const stats = rampStats(rampFixture(stop));
+    const target = exportsShim.buildMotionTarget(file, stats, null);
+    assert.ok(target);
+    assert.ok(Math.abs(target.speed - 1) < 1e-6);
+    assert.ok(Math.abs(target.ramp - .6) < 1e-6);
+    const halfway = exportsShim.motionTargetAt(target, .3);
+    assert.ok(Math.abs(halfway.speed - .5) < 1e-6);
+    assert.ok(Math.abs(halfway.displacement - (stop ? .225 : .075)) < 1e-6);
+    const checks = evaluateMonsterRules(file.replace('.fbx', ''), stats, { error: 'missing' });
+    assert.equal(checks.find(check => check.id === 'ramp').status, 'ok');
+    assert.equal(checks.find(check => check.id === 'ramp-distance').status, 'ok');
+    assert.equal(checks.find(check => check.id === 'loop-reference').status, 'skip');
+    assert.ok(!checks.some(check => check.id === 'stop-speed' && check.status !== 'skip'));
+    const invalidLoop = { monsterRoot: { error: 'root', meanSpeed: null } };
+    assert.deepEqual(exportsShim.buildMotionTarget(file, stats, invalidLoop), target);
+    const fixed = exportsShim.buildMotionTarget(file, stats, { monsterRoot: { meanSpeed: 200 } });
+    assert.equal(fixed.speed, 2);
+  }
 });

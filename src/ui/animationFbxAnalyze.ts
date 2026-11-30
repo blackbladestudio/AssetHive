@@ -21,11 +21,12 @@ export const FBX_TIME_MODE_FPS: Record<number, number | null> = {
   10: 25,
   11: 24,
   12: 1000,
-  13: null,
-  14: 96,
-  15: 72,
-  16: 59.94,
-  17: 119.88
+  13: 23.976,
+  14: null,
+  15: 96,
+  16: 72,
+  17: 59.94,
+  18: 119.88
 };
 
 export function isAsciiFbxBuffer(buffer: ArrayBuffer) {
@@ -41,7 +42,7 @@ export function readAsciiFbxFrameRate(text: string): { timeModeFps: number | nul
   const timeMode = timeModeMatch ? Number(timeModeMatch[1]) : NaN;
   const custom = customMatch ? Number(customMatch[1]) : NaN;
   const customFps = Number.isFinite(custom) && custom > 1 ? custom : null;
-  if (timeMode === 13) {
+  if (timeMode === 14) {
     return { timeModeFps: customFps, customFps };
   }
   if (Number.isFinite(timeMode) && timeMode in FBX_TIME_MODE_FPS) {

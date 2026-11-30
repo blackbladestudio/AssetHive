@@ -8,6 +8,6 @@ export function animationGameTagKind(affiliation: unknown): AnimationGameTagKind
 export function normalizeAnimationGameTag(value: unknown): AnimationGameTag | undefined;
 export function formatAnimationGameTag(tag: unknown): string;
 export function inferAnimationGameTag(assetName: string, affiliation: string, options: AnimationGameTagOption[]): AnimationGameTag | undefined;
-export function syncAnimationGameTag<T extends { assetType: string; assetName: string; animationAffiliation: string; animationGameTag: AnimationGameTag | null; animationGameTagManual?: boolean }>(form: T, options: { weapons: AnimationGameTagOption[]; monsters: AnimationGameTagOption[] }): T;
+export function syncAnimationGameTag<T extends { assetType: string; assetName: string; animationAffiliation: string; animationGameTag: AnimationGameTag | null; animationGameTagManual?: boolean }>(form: T, options: { weapons: AnimationGameTagOption[]; monsters: AnimationGameTagOption[]; heroWeapons?: string[] }): T;
 export function weaponOptionsFromRows(rows: DataTableRow[]): AnimationGameTagOption[];
 export function monsterOptionsFromRows(rows: DataTableRow[]): AnimationGameTagOption[];

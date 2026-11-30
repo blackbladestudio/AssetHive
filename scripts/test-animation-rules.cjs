@@ -195,3 +195,19 @@ test('hero planning omits status and keeps start/stop phases independent of Batt
   assert.equal(synced.animationPhase, '起步');
   assert.deepEqual(animationPlanningLabels({ subCategory: '基础移动', animationAffiliation: '主角', animationMotionContext: '战斗', animationGait: '跑', animationPhase: '停步' }), ['跑', '停步']);
 });
+
+test("ShangGuard requires its numbered monster mesh, including after a missing file is supplied", async (t) => {
+  const rigRoot = await fs.promises.mkdtemp(path.join(require("node:os").tmpdir(), "assethive-guard-rig-"));
+  t.after(() => fs.promises.rm(rigRoot, { recursive: true, force: true }));
+  const folder = path.join(rigRoot, "Monster", "ShangShieldman");
+  await fs.promises.mkdir(folder, { recursive: true });
+  await fs.promises.writeFile(path.join(folder, "SK_ShangShieldman.fbx"), "");
+  const lookup = () => require("../electron/services/animationPreviewRig").resolveAnimationPreviewRig({
+    rigRoot, animationPath: "AS_ShangGuard_Idle_Walk_Start.fbx", gameTagId: "Monster_ShangGuard"
+  });
+  const requiredMesh = "SK_ShangGuard_01.fbx";
+  assert.deepEqual(await lookup(), { requiredMesh, meshPath: "" });
+  const meshPath = path.join(folder, requiredMesh);
+  await fs.promises.writeFile(meshPath, "");
+  assert.deepEqual(await lookup(), { requiredMesh, meshPath });
+});

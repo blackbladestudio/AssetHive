@@ -1,6 +1,6 @@
 {
   "name": "assethive",
-  "version": "2.3.12",
+  "version": "2.3.13",
   "description": "3D asset manager with Unreal import workflow",
   "main": "electron/main.js",
   "scripts": {

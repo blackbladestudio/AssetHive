@@ -50,6 +50,15 @@ async function resolveAnimationPreviewRig({ rigRoot, animationPath, gameTagId } 
   const root = String(rigRoot || "").trim();
   const tokens = animationRigTokens({ animationPath, gameTagId });
   if (!root || !tokens.length) return "";
+  if (tokens[0] === "shangguard") {
+    const requiredMesh = "SK_ShangGuard_01.fbx";
+    const monsterRoot = path.join(root, "Monster");
+    for (const folder of [monsterRoot, ...await listDirectories(monsterRoot)]) {
+      const meshPath = path.join(folder, requiredMesh);
+      if ((await fs.stat(meshPath).catch(() => null))?.isFile()) return { requiredMesh, meshPath };
+    }
+    return { requiredMesh, meshPath: "" };
+  }
   const files = await listRigFiles(root);
   for (const token of tokens) {
     const match = files.find((file) => path.basename(file, path.extname(file)).toLowerCase() === `sk_${token}`);

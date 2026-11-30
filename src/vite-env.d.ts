@@ -122,11 +122,12 @@ declare global {
       searchAssets: (query: { text: string; tags: string[]; assetTypes: string[]; themes: string[]; source: string }) => Promise<AssetRecord[]>;
       pickAssetFolder: (options?: { defaultPath?: string; nearestExistingParent?: boolean }) => Promise<string | null>;
       pickAssetImage: () => Promise<string | null>;
+      pickAnimationImportFiles: () => Promise<string[]>;
       pickAssetFile: (kind: "model" | "hairModel" | "animation" | "texture" | "displacement" | "hdri" | "any") => Promise<string | null>;
       renderGroomPreview?: (sourcePath: string) => Promise<Record<'front' | 'left' | 'right' | 'back', string>>;
       pickCharacterUpdateFiles: () => Promise<string[]>;
       materializeDroppedFile?: (payload: { name: string; bytes: ArrayBuffer }) => Promise<string>;
-      getAnimationPreview?: (modelPath: string) => Promise<{ key: string; path: string } | null>;
+      getAnimationPreview?: (modelPath: string) => Promise<{ key: string; path: string; rigPath: string } | null>;
       cacheAnimationPreview?: (payload: { assetId: string; modelPath: string; key: string; bytes: ArrayBuffer }) => Promise<string>;
       readClipboardImage?: () => Promise<{ name: string; bytes: Uint8Array } | null>;
       resolveDroppedItems?: (payload: { paths: string[]; requestId?: string; includeCharacterSourceFiles?: boolean }) => Promise<DroppedAsset & { assets?: DroppedAsset[]; failedArchives?: Array<{ name?: string }> }>;
@@ -417,8 +418,8 @@ declare global {
         callback: (payload: { stage: string; progress: number }) => void
       ) => () => void;
       getPluginStatus?: (payload: { projectPath?: string; editorPath?: string }) => Promise<{ installed: boolean; enabled?: boolean; canInstall?: boolean; message?: string }>;
-      getAnimationGameTagOptions?: () => Promise<{ weapons: import("../shared/animationGameTags.mjs").AnimationGameTagOption[]; monsters: import("../shared/animationGameTags.mjs").AnimationGameTagOption[]; source: string; partial: boolean }>;
-      resolveAnimationPreviewRig?: (payload: { rigRoot: string; animationPath: string; gameTagId?: string }) => Promise<string>;
+      getAnimationGameTagOptions?: () => Promise<{ weapons: import("../shared/animationGameTags.mjs").AnimationGameTagOption[]; monsters: import("../shared/animationGameTags.mjs").AnimationGameTagOption[]; heroWeapons?: string[]; source: string; partial: boolean }>;
+      resolveAnimationPreviewRig?: (payload: { rigRoot: string; animationPath: string; gameTagId?: string }) => Promise<string | { requiredMesh: string; meshPath: string }>;
       installPlugin?: (repo: string, targetPath: string) => Promise<{ ok: boolean; message?: string; path?: string; version?: string }>;
       installPluginFromGithub?: () => Promise<{ ok: boolean; message?: string; path?: string; version?: string }>;
       checkAppUpdate?: () => Promise<AppUpdateSnapshot & { ok: boolean }>;
@@ -463,6 +464,7 @@ declare global {
         output?: string;
         jobFile?: string;
         logFile?: string;
+        logError?: string;
         pluginState?: { copied: boolean; reason?: string };
         results?: ExportResultItem[];
         partial?: boolean;

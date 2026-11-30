@@ -118,6 +118,7 @@ test("recorded animation covers are saved through the derived cache without chan
   const context = vm.createContext({
     index: [asset], librarySelectionGeneration: 1, recycleInProgress: false, Buffer, ArrayBuffer,
     normalizePath: file => file.replaceAll("\\", "/"), normalizeComparePath: file => path.resolve(file).toLowerCase(),
+    animationCoverRig: async () => "SK_Male.fbx",
     getSharedDerivedCache: () => ({ saveAnimationPreview: async (...args) => { writes.push(args); return localCover; } })
   });
   vm.runInContext(declarations(["cacheAnimationPreview"]), context);
@@ -125,7 +126,7 @@ test("recorded animation covers are saved through the derived cache without chan
   const key = "a".repeat(64);
   assert.equal(await context.cacheAnimationPreview({ assetId: asset.id, modelPath: `${modelPath}.fbx`, key, bytes }), "");
   assert.equal(await context.cacheAnimationPreview({ assetId: asset.id, modelPath, key, bytes }), localCover.replaceAll("\\", "/"));
-  assert.deepEqual(writes, [[modelPath, key, Buffer.from(bytes)]]);
+  assert.deepEqual(writes, [[modelPath, key, Buffer.from(bytes), "SK_Male.fbx"]]);
   assert.equal(context.index[0], asset);
   assert.equal(JSON.stringify(asset), before);
 });

@@ -102,6 +102,20 @@ test('invalid roots, folders and clip names are blocked before sending', () => {
   assert.match(outside.error, /Animation/);
 });
 
+test('UE Skeleton copy references resolve to the same package for each clip', () => {
+  const skeleton = '/Game/Characters/Monster/3_Elite/ShangCommander/Mesh/SkeletalMesh/SK_ShangCommander_01_Skeleton';
+  const object = skeleton + '.SK_ShangCommander_01_Skeleton';
+  const items = ['Jump_Up', 'Idle_Walk'].map(suffix => ({
+    assetId: suffix, fbxPath: LIBRARY + '/Animation/Monster/ShangCommander/AS_ShangCommander_' + suffix + '.fbx'
+  }));
+  const plan = value => planAnimationExport(items, { skeletons: { 'Monster/ShangCommander': value } }, LIBRARY);
+  for (const value of [skeleton, object, `/Script/Engine.Skeleton'${object}'`]) {
+    assert.deepEqual(plan(value).map(row => [row.error, row.skeletonPath]), [['', skeleton], ['', skeleton]]);
+  }
+  assert.ok(plan(`/Script/Engine.SkeletalMesh'${object}'`).every(row => row.error));
+  assert.ok(plan(skeleton + '.Other').every(row => row.error));
+});
+
 test('job carries animation-only import settings with root motion options and reimport', async () => {
   const asset = { id: 'run', name: 'Run', assetType: 'animation', animationAffiliation: '主角', modelFiles: [heroClip] };
   const stat = async () => ({ isFile: () => true });
@@ -211,4 +225,34 @@ test('UE DataTables provide weapon categories and monsters', async t => {
   if (!await fs.stat(table).catch(() => null)) return t.skip('UE project not available');
   const rows = parseDataTableRows(await fs.readFile(table));
   assert.ok(rows.some(row => row.name === 'Unarmed01' && row.values.WeaponType === 'ESEFVWeaponType::UnArmed'));
+});
+
+test('one batch sends two clips and the local log retains each UE result', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'anim-batch-log-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const folder = path.join(root, 'Animation', 'Hero', 'Male_01', 'Locomotion');
+  await fs.mkdir(folder, { recursive: true });
+  const assets = [];
+  for (const name of ['AS_Sword01_Start', 'AS_Sword01_Stop']) {
+    const file = path.join(folder, name + '.fbx');
+    await fs.writeFile(file, 'fbx');
+    assets.push({ id: name, name, modelFiles: [file], assetType: 'animation', animationAffiliation: '主角' });
+  }
+  let calls = 0;
+  const client = {
+    getEditorInfo: async () => ({ projectPath: 'Test.uproject', capabilities: ['characterAnimationV1'] }),
+    importAssets: async job => {
+      calls++;
+      const entries = job.characterAnimation.animations.map(({ key }, i) => ({ key, status: i ? 'failed' : 'success' }));
+      return { animationResult: { entries } };
+    }
+  };
+  const result = await sendAnimationJob(assets, { customLibraryPath: root }, null, client, async () => {});
+  assert.equal(calls, 1);
+  const { writeAnimationSendLog } = require('../electron/services/animationActivity');
+  const log = await writeAnimationSendLog(path.join(root, 'logs'), '', assets, result);
+  const content = JSON.parse(await fs.readFile(log, 'utf8'));
+  assert.equal(content.projectPath, 'Test.uproject');
+  assert.deepEqual(content.assets.map(row => row.status), ['success', 'failed']);
+  assert.deepEqual(content.assets.map(row => row.sourcePath), assets.map(asset => asset.modelFiles[0]));
 });

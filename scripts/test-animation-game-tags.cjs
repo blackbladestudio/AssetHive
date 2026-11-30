@@ -42,3 +42,13 @@ test('auto matching refreshes after rename or table load, preserving manual sele
   const legacy = { ...draft, animationGameTag: weapons[1] };
   assert.equal(syncAnimationGameTag(legacy, options).animationGameTag, weapons[1]);
 });
+
+test('project weapon folders infer hero affiliation and preserve manual affiliation', () => {
+  const tags = { ...options, heroWeapons: ['sword'] };
+  const draft = { assetType: 'animation', assetName: 'AS_Sword01_M01_Attack', animationAffiliation: '怪物' };
+  const guessed = syncAnimationGameTag(draft, tags);
+  assert.equal(guessed.animationAffiliation, '主角');
+  assert.equal(guessed.animationGameTag.id, 'Sword01');
+  assert.equal(syncAnimationGameTag({ ...guessed, assetName: 'AS_ShangExecutor_Alert' }, tags).animationAffiliation, '怪物');
+  assert.equal(syncAnimationGameTag({ ...draft, animationAffiliationManual: true }, tags).animationAffiliation, '怪物');
+});

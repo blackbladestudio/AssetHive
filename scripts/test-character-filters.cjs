@@ -15,13 +15,44 @@ test('all character categories place rigging directly before production status',
   }
 });
 
-test("character overview has its own four owner categories and no recent section", () => {
+test("character overview filters owners and gives each category its own cover", () => {
+  const ts = require("typescript");
+  const { createRequire } = require("node:module");
+  const characterFile = path.resolve(__dirname, "../src/ui/characterImport.ts");
+  const characterCode = ts.transpileModule(fs.readFileSync(characterFile, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true }
+  }).outputText;
+  const characterModule = { exports: {} };
+  new Function("require", "module", "exports", characterCode)(createRequire(characterFile), characterModule, characterModule.exports);
   const source = fs.readFileSync(path.join(__dirname, "../src/ui/App.tsx"), "utf8");
-  assert.ok(source.includes('activeMenu === "character" ? ['));
-  for (const family of ["suit", "monster", "npc", "weapon"]) assert.ok(source.includes(`id: "character-${family}"`));
-  assert.ok(source.includes('!isCharacterOverviewView && recentAssets.length > 0'));
-  assert.ok(source.includes('fixedCharacters={isCharacterOverviewView}'));
-  assert.ok(source.includes('t("查看全部", "View all")'));
+  const ast = ts.createSourceFile("App.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const functions = ["mapNodeIdToAssetTypes", "matchesLibraryCategory", "buildLibraryCategoryOverview"];
+  const constants = ["categoryTree", "NAVIGATION_ASSET_TYPES"];
+  const pieces = [];
+  function visit(node) {
+    if (ts.isFunctionDeclaration(node) && functions.includes(node.name?.text)) pieces.push(node.getText(ast));
+    if (ts.isVariableStatement(node) && node.declarationList.declarations.some(item => constants.includes(item.name.getText(ast)))) pieces.push(node.getText(ast));
+    ts.forEachChild(node, visit);
+  }
+  visit(ast);
+  assert.equal(pieces.length, functions.length + constants.length);
+  const compiled = ts.transpileModule(pieces.join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const scope = {
+    ...characterModule.exports,
+    getAnimationNavigationSelection: () => null,
+    matchesAnimationNavigation: () => false,
+    isAnimatedPreviewPath: () => false
+  };
+  const build = new Function("scope", `with (scope) { ${compiled}; return buildLibraryCategoryOverview; }`)(scope);
+  const families = ["suit", "monster", "npc", "weapon", "item"];
+  const owners = families.map(assetType => ({ id: assetType, assetType, meta: {}, previewImage: assetType + ".png" }));
+  const result = build([...owners,
+    { id: "component", assetType: "suit", meta: { componentView: true } },
+    { id: "environment", assetType: "3d", meta: {} },
+    { id: "animation", assetType: "animation", meta: {} }
+  ], "character", []);
+  assert.deepEqual(result.assets.map(asset => asset.id), families);
+  assert.deepEqual(result.sections.map(row => [row.id, row.cover]), families.map(type => ["character-" + type, type + ".png"]));
 });
 
 test("detail spacing is scoped to character panels and preserves section rhythm", () => {

@@ -70,6 +70,26 @@ test("a second client loads an animation cover from the share and FBX changes in
   assert.equal(await bob.saveAnimationPreview(source, probe.key, bytes), null, "a recording from an older FBX cannot be published for the new version");
 });
 
+test("animation covers distinguish rig files and reject recordings made before a rig update", async t => {
+  const f = await fixture(t);
+  const folder = path.join(f.root, "Animation", "Hero");
+  await fs.mkdir(folder, { recursive: true });
+  const clip = path.join(folder, "AS_Weak_Loop.fbx");
+  const male = path.join(f.directory, "SK_Male.fbx");
+  const other = path.join(f.directory, "SK_Other.fbx");
+  await Promise.all([clip, male, other].map(file => fs.writeFile(file, "fixture")));
+  const client = f.client("preview");
+  const [first, second] = await Promise.all([male, other].map(file => client.animationPreview(clip, file)));
+  assert.notEqual(first.key, second.key);
+  await fs.appendFile(male, "updated rig");
+  const next = await client.animationPreview(clip, male);
+  assert.notEqual(first.key, next.key);
+  const bytes = Buffer.alloc(40);
+  bytes.writeUInt32BE(0x1a45dfa3);
+  assert.equal(await client.saveAnimationPreview(clip, first.key, bytes, male), null);
+  assert.ok(await client.saveAnimationPreview(clip, next.key, bytes, male));
+});
+
 test("an unavailable shared animation cache still saves and reuses a local cover", async t => {
   const f = await fixture(t);
   const archive = path.join(f.root, "Animation");

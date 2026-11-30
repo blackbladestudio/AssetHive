@@ -2,6 +2,7 @@ import { NaniteFoliageSummary } from "./NaniteFoliageSummary";
 import { plantBranches } from "../../shared/plantBranches.mjs";
 import { MaskChannelSettings } from "./MaskChannelSettings";
 import { defaultMaskGroup, isMaskAsset, normalizeMaskGroups } from "../../shared/maskMaterials.mjs";
+import { chooseAnimationPreviewRig, DEFAULT_ANIMATION_SKELETON_PATH, ANIMATION_RIG_ROOT, type AutoAnimationRig } from "../../shared/animationPreviewRig.mjs";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode, CSSProperties } from "react";
 import { CharacterFileChangeTag } from './CharacterFileChangeTag';
@@ -35,6 +36,8 @@ import { ThreeDCoatImportModal } from "./ThreeDCoatImportModal";
 import { SuitExportDialog } from "./SuitExportDialog";
 import { AnimationExportDialog } from "./AnimationExportDialog";
 import { AnimationAssetActivity } from './AnimationAssetActivity';
+import { buildMotionTarget } from "./animationMonsterRules";
+import { useAnimationDetailStats } from './hooks/useAnimationDetailStats';
 import { AnimationRulesPanel } from './AnimationRulesPanel';
 import { AnimationSendBadge } from './AnimationSendBadge';
 import { DialogCloseButton } from "./DialogCloseButton";
@@ -129,20 +132,14 @@ import unrealWordmark from "./icons/wordmarks/unrealengine.svg";
 
 const AnimationPreview = lazy(() => import("./AnimationPreview").then(module => ({ default: module.AnimationPreview })));
 
-function AnimationCoverWorker({ queue, loader, bridge, enabled, assets, resolveRig, rememberedRig }: {
-  assets: AssetRecord[];
-  resolveRig: Parameters<typeof useAutoAnimationRig>[0];
-  rememberedRig: AnimationPreviewRig;
+function AnimationCoverWorker({ queue, loader, bridge, enabled }: {
   queue: AnimationCoverQueue;
   loader: PreviewLoader;
   bridge: typeof window.arkhive;
   enabled: boolean;
 }) {
   const target = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
-  const captureAsset = target && assets.find(asset => asset.id === target.assetId);
-  const autoRig = useAutoAnimationRig(resolveRig, target?.modelPath || '', captureAsset?.animationGameTag?.id);
-  const rig = chooseAnimationPreviewRig({ skeletonPath: captureAsset?.previewSkeletonPath, skeletalMeshPath: captureAsset?.previewSkeletalMeshPath }, autoRig || '', rememberedRig);
-  const [prepared, setPrepared] = useState<{ target: AnimationCoverTarget; key: string } | null>(null);
+  const [prepared, setPrepared] = useState<{ target: AnimationCoverTarget; key: string; rigPath: string } | null>(null);
   useEffect(() => {
     const update = () => queue.setEnabled(Boolean(enabled && bridge?.getAnimationPreview && bridge.cacheAnimationPreview)
       && isWindowForeground());
@@ -160,7 +157,7 @@ function AnimationCoverWorker({ queue, loader, bridge, enabled, assets, resolveR
     void bridge?.getAnimationPreview?.(modelPath).then(preview => {
       if (!active || queue.getSnapshot() !== target) return;
       if (preview && !preview.path) {
-        setPrepared({ target, key: preview.key });
+        setPrepared({ target, key: preview.key, rigPath: preview.rigPath });
       } else {
         if (preview?.path) loader.setResolved(modelPath, preview.path);
         queue.finish(target);
@@ -170,10 +167,10 @@ function AnimationCoverWorker({ queue, loader, bridge, enabled, assets, resolveR
     return () => { active = false; window.clearTimeout(timer); };
   }, [queue, target, bridge, loader]);
 
-  if (!target || prepared?.target !== target || autoRig === undefined) return null;
+  if (!target || prepared?.target !== target) return null;
   const { assetId, modelPath } = target;
   return <Suspense fallback={null}>
-    <AnimationPreview key={modelPath} filePath={modelPath} skeletonPath={rig.skeletonPath} skeletalMeshPath={rig.skeletalMeshPath}
+    <AnimationPreview key={modelPath} filePath={modelPath} skeletalMeshPath={prepared.rigPath}
       emptyLabel="" playLabel="" pauseLabel="" failedLabel="" missingMeshLabel="" captureOnly
       onMotionCapture={async capture => {
         const blob = await capture();
@@ -1885,7 +1882,6 @@ const assetTypeDisplayLabels: Record<string, [string, string]> = {
 };
 const LAST_IMPORT_DESTINATION_STORAGE_KEY = "assethive.lastImportDestination";
 const ANIMATION_PREVIEW_RIG_STORAGE_KEY = "assethive.animationPreviewRig";
-const DEFAULT_ANIMATION_SKELETON_PATH = "\\\\fileshare\\share\\Artist\\Animation\\Rig\\Character\\SK_Male\\SK_Male.fbx";
 const ANIMATION_TYPE_OPTIONS = animationImportRules.types.map(type => type.name);
 const ANIMATION_TYPE_SET = new Set<string>(ANIMATION_TYPE_OPTIONS);
 const ANIMATION_TYPE_DISPLAY_LABELS: Record<string, [string, string]> = Object.fromEntries(animationImportRules.types.map(type => [type.name, [type.name, type.english]]));
@@ -1990,40 +1986,27 @@ function readAssetCardScale() {
   return Number.isFinite(value) && value > 0 ? Math.min(MAX_CARD_SCALE, Math.max(MIN_CARD_SCALE, value)) : 1;
 }
 
-const ANIMATION_RIG_ROOT = "\\\\fileshare\\share\\Artist\\Animation\\Rig";
-const autoAnimationRigCache = new Map<string, Promise<string>>();
+const autoAnimationRigCache = new Map<string, Promise<AutoAnimationRig>>();
 
 // Monster clips cannot play on the default hero skeleton; find the rig named
 // after the character (AS_<Name>_... or the Monster_<Name> game tag).
-function useAutoAnimationRig(resolve: ((payload: { rigRoot: string; animationPath: string; gameTagId?: string }) => Promise<string>) | undefined, animationPath: string, gameTagId = "") {
+function useAutoAnimationRig(resolve: NonNullable<typeof window.arkhive>["resolveAnimationPreviewRig"], animationPath: string, gameTagId = "") {
   const key = `${animationPath}|${gameTagId}`.toLowerCase();
-  const [resolved, setResolved] = useState<{ key: string; path: string } | null>(null);
+  const [resolved, setResolved] = useState<{ key: string; path: AutoAnimationRig } | null>(null);
   useEffect(() => {
     setResolved(null);
     if (!resolve || !animationPath) return;
     let pending = autoAnimationRigCache.get(key);
     if (!pending) {
-      pending = resolve({ rigRoot: ANIMATION_RIG_ROOT, animationPath, gameTagId }).then((value) => String(value || ""), () => "");
+      pending = resolve({ rigRoot: ANIMATION_RIG_ROOT, animationPath, gameTagId }).catch(() => "");
       autoAnimationRigCache.set(key, pending);
+      void pending.finally(() => autoAnimationRigCache.delete(key));
     }
     let active = true;
     void pending.then((value) => { if (active) setResolved({ key, path: value }); });
     return () => { active = false; };
   }, [resolve, animationPath, gameTagId, key]);
   return !resolve || !animationPath ? "" : resolved?.key === key ? resolved.path : undefined;
-}
-
-function chooseAnimationPreviewRig(explicit: Partial<AnimationPreviewRig>, autoSkeletonPath: string, remembered: AnimationPreviewRig): AnimationPreviewRig {
-  const explicitSkeleton = String(explicit.skeletonPath || "").trim();
-  const explicitMesh = String(explicit.skeletalMeshPath || "").trim();
-  if (explicitMesh || (explicitSkeleton && explicitSkeleton !== DEFAULT_ANIMATION_SKELETON_PATH)) {
-    return { skeletonPath: explicitSkeleton || DEFAULT_ANIMATION_SKELETON_PATH, skeletalMeshPath: explicitMesh };
-  }
-  if (autoSkeletonPath) return { skeletonPath: autoSkeletonPath, skeletalMeshPath: "" };
-  return {
-    skeletonPath: remembered.skeletonPath || DEFAULT_ANIMATION_SKELETON_PATH,
-    skeletalMeshPath: remembered.skeletalMeshPath || ""
-  };
 }
 
 const defaultImportRelativeDirByAssetType: Record<string, string> = {
@@ -2961,7 +2944,7 @@ const AssetCard = memo(({
           e.stopPropagation();
           return;
         }
-        if (e.shiftKey) {
+        if (e.shiftKey || (asset.assetType === "animation" && (e.ctrlKey || e.metaKey))) {
           onToggle(asset.id);
           return;
         }
@@ -3815,7 +3798,7 @@ export function App() {
   const importDedupeRunningRef = useRef(false);
   const [animationPreviewRig, setAnimationPreviewRig] = useState<AnimationPreviewRig>(readAnimationPreviewRig);
   const [animationMotionHost, setAnimationMotionHost] = useState<HTMLDivElement | null>(null);
-  const [animationGameTagOptions, setAnimationGameTagOptions] = useState<{ weapons: AnimationGameTagOption[]; monsters: AnimationGameTagOption[] }>({ weapons: [], monsters: [] });
+  const [animationGameTagOptions, setAnimationGameTagOptions] = useState<{ weapons: AnimationGameTagOption[]; monsters: AnimationGameTagOption[]; heroWeapons?: string[] }>({ weapons: [], monsters: [] });
   const animationNavigationOptions = useMemo(() => [...animationGameTagOptions.weapons, ...animationGameTagOptions.monsters], [animationGameTagOptions]);
   const [assetFocusRequest, setAssetFocusRequest] = useState("");
   const [importAnimationStats, setImportAnimationStats] = useState<AnimationFbxStats | null>(null);
@@ -5274,11 +5257,13 @@ export function App() {
   const selectedAutoRig = useAutoAnimationRig(resolveAnimationRig, selectedAnimationFile, selectedAsset?.animationGameTag?.id);
   const selectedPreviewRig = chooseAnimationPreviewRig(
     { skeletonPath: selectedAsset?.previewSkeletonPath, skeletalMeshPath: selectedAsset?.previewSkeletalMeshPath },
-    selectedAutoRig || "",
-    animationPreviewRig
+    selectedAutoRig || ""
   );
   const selectedPreviewSkeletonPath = selectedPreviewRig.skeletonPath.trim();
   const selectedPreviewSkeletalMeshPath = selectedPreviewRig.skeletalMeshPath.trim();
+  const detailStats = useAnimationDetailStats(selectedAsset, allAssets, selectedAnimationFile, selectedPreviewSkeletonPath, loadAnimationFbxStats);
+  const motionTarget = useMemo(() => detailStats.locomotion ? buildMotionTarget(selectedAnimationFile, detailStats.stats, detailStats.loopStats) : null,
+    [selectedAnimationFile, detailStats.locomotion, detailStats.stats, detailStats.loopStats]);
   const importAnimationFile = isAnimationAssetImportType(importForm.assetType)
     ? getFirstFbxPath(Object.values(importForm.modelSlots))
     : "";
@@ -5296,7 +5281,7 @@ export function App() {
     ? getFirstFbxPath(Object.values(editForm.modelSlots))
     : "";
   const editAutoRig = useAutoAnimationRig(resolveAnimationRig, editAnimationFile, editForm.animationGameTag?.id);
-  const editPreviewRig = chooseAnimationPreviewRig(animationPreviewRig, editAutoRig || "", animationPreviewRig);
+  const editPreviewRig = chooseAnimationPreviewRig(animationPreviewRig, editAutoRig || "");
   const importAnimationRuleChecks = useMemo(
     () => (isAnimationAssetImportType(importForm.assetType)
       ? evaluateAnimationImportRules({
@@ -5895,13 +5880,24 @@ export function App() {
     }
   }
 
+  const [animationPreviewSize, setAnimationPreviewSize] = useState<{ width: number; height: number } | null>(null);
+  const previewDrag = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   const toggleSelect = useCallback((assetId: string) => {
-    setSelectedIds((prev) => (prev.includes(assetId) ? prev.filter((id) => id !== assetId) : [...prev, assetId]));
-  }, [setSelectedIds]);
+    if (allAssets.find(asset => asset.id === assetId)?.assetType !== "animation") {
+      setSelectedIds(prev => prev.includes(assetId) ? prev.filter(id => id !== assetId) : [...prev, assetId]);
+      return;
+    }
+    const previous = selectedIds.length ? selectedIds.filter(id => allAssets.some(asset => asset.id === id && asset.assetType === "animation"))
+      : selectedAsset?.assetType === "animation" ? [selectedAsset.id] : [];
+    const next = previous.includes(assetId) ? previous.filter(id => id !== assetId) : [...previous, assetId];
+    setSelectedIds(next);
+    setSelectedAssetId(next.includes(assetId) ? assetId : next.at(-1) || null);
+  }, [allAssets, selectedAsset, selectedIds, setSelectedAssetId, setSelectedIds]);
 
   const handleSelectAsset = useCallback((assetId: string, meshKind?: 'staticMesh' | 'skeletalMesh') => {
+    if (allAssets.find(asset => asset.id === assetId)?.assetType === "animation") setSelectedIds([]);
     setSelectedComponentMesh(meshKind ? { assetId, kind: meshKind } : null);
     if (componentParentId(assetId) !== assetId) {
       const owner = allAssets.find(asset => asset.id === componentParentId(assetId));
@@ -5912,7 +5908,7 @@ export function App() {
       }
     }
     setSelectedAssetId(assetId);
-  }, [allAssets, setActiveMenu, setExpandedCategories, setSearch, setSelectedAssetId]);
+  }, [allAssets, setSelectedIds, setActiveMenu, setExpandedCategories, setSearch, setSelectedAssetId]);
 
   const toggleCharacterPartDisplay = useCallback(() => {
     const context = characterContext || characterFilterContext('character-suit');
@@ -6089,10 +6085,10 @@ export function App() {
     if (!bridgeAvailable || typeof bridge.getAnimationGameTagOptions !== "function") return;
     let disposed = false;
     bridge.getAnimationGameTagOptions().then((result) => {
-      if (!disposed && result) setAnimationGameTagOptions({ weapons: result.weapons || [], monsters: result.monsters || [] });
+      if (!disposed && result) setAnimationGameTagOptions({ weapons: result.weapons || [], monsters: result.monsters || [], heroWeapons: result.heroWeapons || [] });
     }).catch(() => {});
     return () => { disposed = true; };
-  }, [bridge, bridgeAvailable, unrealConnected]);
+  }, [bridge, bridgeAvailable, unrealConnected, settings.unrealProjectPath]);
   function renderAnimationGameTagSelect(affiliation: string, value: AnimationGameTag | null | undefined, mixed: boolean, onChange: (tag: AnimationGameTag | null) => void, required = false) {
     const kind = animationGameTagKind(affiliation);
     if (!kind) return null;
@@ -8796,8 +8792,8 @@ export function App() {
           nativePlantWind: metadata?.nativePlantWind || undefined,
           nativePlantWindWarnings: metadata?.nativePlantWindWarnings || undefined,
           destinationPath: resolveImportDestinationForType(inferredType, "", nextSubCategory),
-          skeletonPath: readAnimationPreviewRig().skeletonPath || DEFAULT_ANIMATION_SKELETON_PATH,
-          skeletalMeshPath: readAnimationPreviewRig().skeletalMeshPath,
+          skeletonPath: DEFAULT_ANIMATION_SKELETON_PATH,
+          skeletalMeshPath: "",
           normalMapFormat: defaultImportForm.normalMapFormat,
           normalMapFormats: { ...defaultImportForm.normalMapFormats }
         }, inferredType) });
@@ -9221,7 +9217,6 @@ export function App() {
   }
 
   function buildFreshImportForm(assetType: string, useNavigation = true): ImportFormState {
-    const previewRig = readAnimationPreviewRig();
     const defaults = characterImportDefaults(useNavigation ? activeMenu : '', assetType);
     const affiliation = String(assetType || "").trim().toLowerCase() === "animation"
       ? resolveAnimationAffiliationValue(getActiveAnimationAffiliation())
@@ -9238,13 +9233,13 @@ export function App() {
       characterFields: isCharacterAssetType(assetType)
         ? { ...inferCharacterFields(assetType, []), ...defaults.fields, editedFields: Object.keys(defaults.fields) }
         : structuredClone(defaultImportForm.characterFields),
-      skeletonPath: previewRig.skeletonPath || DEFAULT_ANIMATION_SKELETON_PATH,
-      skeletalMeshPath: previewRig.skeletalMeshPath,
+      skeletonPath: DEFAULT_ANIMATION_SKELETON_PATH,
+      skeletalMeshPath: "",
       animationAffiliation: affiliation
     }, assetType, ANIMATION_TYPE_SET.has(navigationType || "") ? navigationType : undefined, affiliation);
   }
 
-  async function pickAnimationRigFile() {
+  async function pickAnimationRigFile(requiredMesh?: string) {
     if (!bridgeAvailable) {
       showStatus(t("预览骨骼需要桌面端环境，请运行 npm run dev", "Picking a preview skeleton requires the desktop app. Run npm run dev"), 10000);
       return "";
@@ -9255,6 +9250,10 @@ export function App() {
     if (!picked) return "";
     if (!/\.fbx$/i.test(picked)) {
       showStatus(t("请选择 FBX 文件", "Select an FBX file"), 8000);
+      return "";
+    }
+    if (requiredMesh && picked.split(/[\\/]/).pop()?.toLowerCase() !== requiredMesh.toLowerCase()) {
+      showStatus(t("请选择指定的骨骼 Mesh", "Choose the required skeletal mesh") + " · " + requiredMesh, 8000);
       return "";
     }
     return picked;
@@ -9685,6 +9684,37 @@ export function App() {
     } finally { setCharacterPreviewGenerating(false); }
   }
 
+  function addAnimationImportFiles(modelType: string, files: string[]) {
+    if (!files.length) return;
+    if (files.some(file => !/\.fbx$/i.test(file))) {
+      showStatus(t("请选择 FBX 文件", "Select FBX files"), 8000);
+      return;
+    }
+    if (files.length === 1) {
+      setImportForm(form => applyImportedModelFile(form, modelType, files[0]));
+      return;
+    }
+    const drafts = getMergedImportDrafts();
+    const occupied = Boolean(getFirstFbxPath(Object.values(importForm.modelSlots)));
+    const first = occupied ? activeImportIndex + 1 : activeImportIndex;
+    const animationImportBatchId = crypto.randomUUID();
+    const additions = files.map((file, index) => {
+      const reuse = !occupied && index === 0;
+      const base = reuse ? importForm : withAnimationTypeFields(buildFreshImportForm("animation"),
+        "animation", resolveAnimationTypeValue(importForm.zionTags, importForm.subCategory), importForm.animationAffiliation);
+      return { form: { ...applyImportedModelFile(base, modelType, file), animationImportBatchId }, tagInput: reuse ? importTagInput : "" };
+    });
+    drafts.splice(first, occupied ? 0 : 1, ...additions);
+    importDraftsRef.current = drafts;
+    setImportDrafts(drafts);
+    setImportForm(additions[0].form);
+    setImportTagInput(additions[0].tagInput);
+    setActiveImportIndex(first);
+    setSelectedImportIndexes(new Set(additions.map((_, index) => first + index)));
+    importSelectionAnchorRef.current = first;
+    setImportSidebarCollapsed(false);
+  }
+
   function renderImportAnimationFileRow() {
     const modelType = getDisplayMeshSlotKeys(importForm.modelSlots)[0] || meshSlotBaseName;
     const filePath = importForm.modelSlots[modelType] || "";
@@ -9701,7 +9731,11 @@ export function App() {
               event.stopPropagation();
             }}
             onDragOver={(event) => event.preventDefault()}
-            onDrop={(event) => handleModelDrop(event, modelType)}
+            onDrop={async event => {
+              event.preventDefault();
+              event.stopPropagation();
+              addAnimationImportFiles(modelType, await readDroppedPathsFromEvent(event));
+            }}
           >
             <div className={`slot-input-wrap ${filePath ? "has-clear" : ""}`}>
               <input
@@ -9709,8 +9743,8 @@ export function App() {
                 value={filePath}
                 aria-required="true"
                 readOnly
-                placeholder={t("选择或拖拽动画 FBX", "Select or drop an animation FBX")}
-                title={filePath || t("选择或拖拽动画 FBX", "Select or drop an animation FBX")}
+                placeholder={t("选择或拖拽动画 FBX（可多选）", "Select or drop one or more animation FBX files")}
+                title={filePath || t("选择或拖拽动画 FBX（可多选）", "Select or drop one or more animation FBX files")}
               />
               {filePath ? (
                 <button
@@ -9732,11 +9766,19 @@ export function App() {
               <button
                 type="button"
                 className="path-icon-btn browse-icon-btn"
-                title={t("浏览", "Browse")}
-                onClick={(event) => {
+                title={t("选择动画 FBX（可多选）", "Choose animation FBX files")}
+                onClick={async (event) => {
                   event.preventDefault();
                   event.stopPropagation();
-                  void pickImportModel(modelType);
+                  if (!bridge?.pickAnimationImportFiles) {
+                    showStatus(t("请在桌面端选择动画 FBX", "Choose animation FBX files in the desktop app"), 8000);
+                    return;
+                  }
+                  try {
+                    addAnimationImportFiles(modelType, await bridge.pickAnimationImportFiles());
+                  } catch (error) {
+                    showStatus(String(error instanceof Error ? error.message : error), 8000);
+                  }
                 }}
               >
                 <Icon name="folder" />
@@ -13206,6 +13248,12 @@ export function App() {
   };
 
   const selectedImportCount = selectedImportIndexes.size;
+  const animationBatchIndexes = importForm.assetType === "animation" && importForm.animationImportBatchId
+    ? importDrafts.flatMap((draft, index) => draft.form.animationImportBatchId === importForm.animationImportBatchId && draft.form.assetType === "animation" ? [index] : [])
+    : [];
+  const primaryImportsBatch = animationBatchIndexes.length > 1;
+  const selectionDiffersFromBatch = selectedImportCount > 0 && (selectedImportCount !== animationBatchIndexes.length ||
+    animationBatchIndexes.some(index => !selectedImportIndexes.has(index)));
   const importSelectionAssetType = getImportSelectionValue((form) => form.assetType) ?? importForm.assetType;
   const sidebarStatus = getSidebarStatus({ exportFeedback, exporting: isExporting, exportProgress, importSaving,
     batchImport: batchImportProgress, characterImport: characterImportProgress, scanFeedback, scanning,
@@ -14226,6 +14274,8 @@ export function App() {
                               const nextForm = withAnimationTypeFields(form, form.assetType, undefined, nextValue);
                               return {
                                 ...nextForm,
+                                animationAffiliationManual: true,
+                                animationAffiliationBeforeHeroGuess: undefined,
                                 animationGameTag: form.animationGameTag?.kind === animationGameTagKind(nextValue) ? form.animationGameTag : null,
                                 animationGameTagManual: animationGameTagKind(form.animationAffiliation) === animationGameTagKind(nextValue) ? form.animationGameTagManual : false
                               };
@@ -14437,45 +14487,9 @@ export function App() {
                   </div>
                   {importForm.assetType !== "hdri" && !isCharacterAssetType(importForm.assetType) && (
                     <div className="asset-form-card">
-                      {isAnimationAssetImportType(importForm.assetType) && (
-                        <>
-                          <div className="animation-rig-fields">
-                            <div className="animation-rig-hint">
-                              {t("动画 FBX 通常只有动作数据。要看到角色，请选择骨骼和骨骼 Mesh。", "Animation FBX files usually contain motion only. Choose a skeleton and skeletal mesh to see the character.")}
-                            </div>
-                            {renderAnimationRigPathRow(
-                              t("骨骼", "Skeleton"),
-                              importForm.skeletonPath,
-                              () => {
-                                void pickAnimationRigFile().then((picked) => {
-                                  if (!picked) return;
-                                  applyAnimationPreviewRig({ skeletonPath: picked });
-                                  applyImportBatchPatch((form) => ({ ...form, skeletonPath: picked }));
-                                });
-                              },
-                              () => {
-                                applyAnimationPreviewRig({ skeletonPath: DEFAULT_ANIMATION_SKELETON_PATH });
-                                applyImportBatchPatch((form) => ({ ...form, skeletonPath: DEFAULT_ANIMATION_SKELETON_PATH }));
-                              }
-                            )}
-                            {renderAnimationRigPathRow(
-                              t("骨骼 Mesh", "Skeletal Mesh"),
-                              importForm.skeletalMeshPath,
-                              () => {
-                                void pickAnimationRigFile().then((picked) => {
-                                  if (!picked) return;
-                                  applyAnimationPreviewRig({ skeletalMeshPath: picked });
-                                  applyImportBatchPatch((form) => ({ ...form, skeletalMeshPath: picked }));
-                                });
-                              },
-                              () => {
-                                applyAnimationPreviewRig({ skeletalMeshPath: "" });
-                                applyImportBatchPatch((form) => ({ ...form, skeletalMeshPath: "" }));
-                              }
-                            )}
-                          </div>
-                        </>
-                      )}
+                      {isAnimationAssetImportType(importForm.assetType) && <div className="animation-rig-hint">
+                        {t("预览骨骼从 Z 盘 Animation/Rig 读取，缺少对应 Rig 时使用默认男骨骼。", "Preview rigs are loaded from Animation/Rig on Z:. Missing rigs use the default male skeleton.")}
+                      </div>}
                       {!isAnimationAssetImportType(importForm.assetType) && !isCharacterAssetType(importForm.assetType) && (
                       <div className="settings-row preview-image-row">
                         <div className="settings-field-col">
@@ -15200,7 +15214,7 @@ export function App() {
                               t("骨骼 Mesh", "Skeletal Mesh"),
                               editPreviewRig.skeletalMeshPath,
                               () => {
-                                void pickAnimationRigFile().then((picked) => {
+                                void pickAnimationRigFile(typeof editAutoRig === "object" ? editAutoRig.requiredMesh : undefined).then((picked) => {
                                   if (!picked) return;
                                   applyAnimationPreviewRig({ skeletalMeshPath: picked });
                                 });
@@ -15447,6 +15461,19 @@ export function App() {
                 <small>{t('可切换其他任务继续填写；当前任务结束后可继续导入。', 'Switch tasks to continue editing; import the next when this one finishes.')}</small>
               </div>}
               <button className="browse-btn" onClick={closeAssetModal} disabled={importCancelling}>{importCancelling ? t("正在取消...", "Cancelling...") : t("取消", "Cancel")}</button>
+              {assetModalMode === "import" && !prequeueEditing && primaryImportsBatch && selectionDiffersFromBatch && (
+                <button className="browse-btn" disabled={busy || importSaving}
+                  onClick={() => void submitImportAsset(activeImportIndex, [...selectedImportIndexes])}>
+                  {t(`仅导入已选 (${selectedImportCount})`, `Import selection only (${selectedImportCount})`)}
+                </button>
+              )}
+              {assetModalMode === "import" && !prequeueEditing && !primaryImportsBatch && importDrafts.length > 1 &&
+                selectedImportCount < importDrafts.length && importDrafts.every(draft => draft.form.assetType === "animation") && (
+                <button className="browse-btn" disabled={busy || importSaving}
+                  onClick={() => void submitImportAsset(activeImportIndex, importDrafts.map((_, index) => index))}>
+                  {t(`导入全部动画 (${importDrafts.length})`, `Import all animations (${importDrafts.length})`)}
+                </button>
+              )}
               {assetModalMode === "import" ? (
                 prequeueEditing ? (
                   <button className="export-btn import-submit" onClick={queuePrequeueDrafts} disabled={busy || monsterSubmissionBlocked}>
@@ -15454,7 +15481,9 @@ export function App() {
                   </button>
                 ) : (
                   <button className="export-btn import-submit"
-                    onClick={() => void (selectedImportCount > 0
+                    onClick={() => void (primaryImportsBatch
+                      ? submitImportAsset(activeImportIndex, animationBatchIndexes)
+                      : selectedImportCount > 0
                       ? submitImportAsset(activeImportIndex, [...selectedImportIndexes])
                       : submitImportAsset())}
                     disabled={busy || importSaving || monsterSubmissionBlocked}
@@ -15464,7 +15493,9 @@ export function App() {
                         <span className="save-spinner" />
                         <span>{t("保存中...", "Saving...")}</span>
                       </>
-                    ) : (selectedImportCount > 0
+                    ) : (primaryImportsBatch
+                      ? t(`导入本批动画 (${animationBatchIndexes.length})`, `Import animation batch (${animationBatchIndexes.length})`)
+                      : selectedImportCount > 0
                       ? t(`导入已选 (${selectedImportCount})`, `Import selected (${selectedImportCount})`)
                       : (importDrafts.length > 1 ? t("导入当前资产", "Import current asset") : t("导入", "Import")))}
                   </button>
@@ -15810,7 +15841,7 @@ export function App() {
       </aside>
 
       <main className="center">
-        <AnimationCoverWorker queue={animationCoverQueue} loader={previewLoader} bridge={bridge} assets={allAssets} resolveRig={resolveAnimationRig} rememberedRig={animationPreviewRig}
+        <AnimationCoverWorker queue={animationCoverQueue} loader={previewLoader} bridge={bridge}
           enabled={!busy && !importOpen && !editOpen && !importSaving && !isExporting} />
         <header className="top-strip">
           <div className="search-wrap">
@@ -16113,7 +16144,11 @@ export function App() {
           <div className="warn">{t("预览模式：Electron 功能已禁用", "Preview Mode: Electron features disabled")}</div>
         )}
 
-        <div className={`stage-container${characterContext ? " fixed-character-cards" : ""}`}>
+        <div className={`stage-container${characterContext ? " fixed-character-cards" : ""}`}
+          style={selectedAnimationFile && animationPreviewSize ? {
+            "--details-panel-width": `min(${animationPreviewSize.width}px, 75%)`,
+            "--animation-preview-height": `min(${animationPreviewSize.height}px, 78vh)`
+          } as CSSProperties : undefined}>
           <div className="asset-stage" ref={assetStageRef} onScroll={handleAssetStageScroll}
             tabIndex={0} aria-label={t("资产卡片", "Asset cards")}
             title={isAnimationGrid ? t("滚轮缩放卡片 · Shift＋滚轮滚动列表", "Wheel to zoom cards · Shift + wheel to scroll") : undefined}
@@ -16293,6 +16328,30 @@ export function App() {
                 <div key={selectedAnimationFile ? `detail:${selectedAsset.id}:${selectedAsset.metaPath}` : undefined} className="right-content">
                   <div className="detail-info">
                   <div className="preview-main">
+                    {selectedAnimationFile && <button type="button" className="animation-preview-resize"
+                      aria-label={t("调整预览大小", "Resize preview")}
+                      title={t("拖动调整预览大小，双击恢复", "Drag to resize preview, double-click to reset")}
+                      onDoubleClick={() => setAnimationPreviewSize(null)}
+                      onPointerDown={event => {
+                        if (event.button !== 0) return;
+                        const rect = event.currentTarget.parentElement!.getBoundingClientRect();
+                        previewDrag.current = { x: event.clientX, y: event.clientY, width: rect.width, height: rect.height };
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                      }}
+                      onPointerMove={event => {
+                        const drag = previewDrag.current;
+                        if (!drag || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                        setAnimationPreviewSize({ width: Math.max(220, drag.width + drag.x - event.clientX),
+                          height: Math.max(140, drag.height + event.clientY - drag.y) });
+                      }}
+                      onLostPointerCapture={() => { previewDrag.current = null; }}
+                      onKeyDown={event => {
+                        const rect = event.currentTarget.parentElement!.getBoundingClientRect();
+                        if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+                        event.preventDefault();
+                        setAnimationPreviewSize({ width: Math.max(220, rect.width + (event.key === "ArrowLeft" ? 24 : event.key === "ArrowRight" ? -24 : 0)),
+                          height: Math.max(140, rect.height + (event.key === "ArrowDown" ? 24 : event.key === "ArrowUp" ? -24 : 0)) });
+                      }}>⤢</button>}
                     <div className="preview-overlay-actions">
                       <button className="action-btn" title={t("在 Hive 中找到", "Locate in Hive")} aria-label={t("在 Hive 中找到", "Locate in Hive")} onClick={focusSelectedAssetCard}><Icon name="search" /></button>
                       {selectedAnimationFile && <button className="action-btn" title={t("在归档文件夹中找到", "Locate in archive folder")} aria-label={t("在归档文件夹中找到", "Locate in archive folder")} disabled={!bridgeAvailable} onClick={() => { void revealSelectedAssetArchive(); }}><Icon name="search-folder" /></button>}
@@ -16309,7 +16368,9 @@ export function App() {
                       <AnimationPreview
                         key={selectedAsset.id}
                         filePath={selectedAnimationFile}
+                        showRootTrajectory
                         motionDetailsHost={animationMotionHost}
+                        motionTarget={motionTarget}
                         language={uiLanguage}
                         skeletonPath={selectedPreviewSkeletonPath}
                         skeletalMeshPath={selectedPreviewSkeletalMeshPath}
@@ -16374,7 +16435,7 @@ export function App() {
                   {selectedAnimationFile && renderDetailHeading()}
                   {selectedAnimationFile && <AnimationAssetActivity key={`activity:${selectedAsset.id}`} asset={selectedAsset} projectPath={settings.unrealProjectPath} t={t} />}
                   {selectedAnimationFile && <section className="animation-detail-section animation-info-section"><h3>{t('动画信息', 'Animation information')}</h3><div ref={setAnimationMotionHost} className="animation-motion-host" /></section>}
-                  {selectedAnimationFile && <AnimationRulesPanel key={`rules:${selectedAsset.id}`} asset={selectedAsset} assets={allAssets} filePath={selectedAnimationFile} skeletonPath={selectedPreviewSkeletonPath} loadStats={loadAnimationFbxStats} language={uiLanguage} />}
+                  {selectedAnimationFile && <AnimationRulesPanel key={`rules:${selectedAsset.id}`} asset={selectedAsset} filePath={selectedAnimationFile} detail={detailStats} language={uiLanguage} />}
                   {selectedAnimationFile ? (
                     <div className="animation-rig-fields detail-animation-rig-fields">
                       <h3>{t('预览骨骼与 Mesh', 'Preview Skeleton and Mesh')}</h3>
@@ -16404,7 +16465,7 @@ export function App() {
                         t("骨骼 Mesh", "Skeletal Mesh"),
                         selectedPreviewSkeletalMeshPath,
                         () => {
-                          void pickAnimationRigFile().then((picked) => {
+                          void pickAnimationRigFile(typeof selectedAutoRig === "object" ? selectedAutoRig.requiredMesh : undefined).then((picked) => {
                             if (!picked || !selectedAsset) return;
                             applyAnimationPreviewRig({ skeletalMeshPath: picked });
                             setAllAssets((prev) => prev.map((asset) => asset.id === selectedAsset.id ? { ...asset, previewSkeletalMeshPath: picked } : asset));
@@ -17039,7 +17100,9 @@ export function App() {
                       {!selectedAssetExporting && (
                         <>
                           <Icon name={isBlenderTarget ? "blender" : isThreeDCoatTarget ? "3dcoat" : "unreal"} />
-                          <span>{t(`发送到 ${exportTargetName}`, `Send To ${exportTargetName}`)}</span>
+                          <span>{selectedAsset.assetType === "animation" && !isBlenderTarget && !isThreeDCoatTarget && detailExportAssetIds.length > 1
+                            ? t(`批量发送到 Unreal Engine (${detailExportAssetIds.length})`, `Batch send to Unreal Engine (${detailExportAssetIds.length})`)
+                            : t(`发送到 ${exportTargetName}`, `Send To ${exportTargetName}`)}</span>
                         </>
                       )}
                     </button>

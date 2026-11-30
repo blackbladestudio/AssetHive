@@ -17,11 +17,11 @@ export function readFbxUnitScale(buffer: ArrayBuffer): number | null {
   return value !== null && value > 0 ? value : null;
 }
 
-function readFbxGlobalScalar(buffer: ArrayBuffer, property: 'UpAxis' | 'UnitScaleFactor'): number | null {
+export function readFbxGlobalScalar(buffer: ArrayBuffer, property: 'UpAxis' | 'UnitScaleFactor' | 'TimeMode' | 'CustomFrameRate'): number | null {
   const bytes = new Uint8Array(buffer);
   const decoder = new TextDecoder();
   if (!decoder.decode(bytes.subarray(0, 18)).startsWith('Kaydara FBX Binary')) {
-    const value = decoder.decode(bytes).match(new RegExp(`P:\\s*"${property}"\\s*,\\s*"(?:int|double)"\\s*,\\s*"(?:Integer|Number)"\\s*,\\s*""\\s*,\\s*(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)`));
+    const value = decoder.decode(bytes).match(new RegExp(`P:\\s*"${property}"\\s*,\\s*"(?:int|double|enum)"\\s*,\\s*"(?:Integer|Number)?"\\s*,\\s*""\\s*,\\s*(-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)`));
     return value ? Number(value[1]) : null;
   }
   try {
@@ -205,6 +205,29 @@ export function fitMonsterRamp(track: MonsterDistanceTrack, isStop: boolean, loo
     ok: distanceDeviation <= spec.rampMaxDeviationRatio && speedDeviation <= spec.rampMaxSpeedDeviationRatio };
 }
 
+export type MotionTarget = { speed: number; ramp: number; stop: boolean };
+
+export function buildMotionTarget(filePath: string, stats?: AnimationFbxStats | null, loop?: AnimationFbxStats | null): MotionTarget | null {
+  const root = stats?.monsterRoot;
+  if (!root?.distanceTrack || root.error || !root.distanceCm || root.distanceCm < spec.minTotalDistanceCm) return null;
+  const phase = /_(Start|Stop)\.fbx$/i.exec(filePath);
+  if (!phase) return root.meanSpeed && root.meanSpeed > 0 ? { speed: root.meanSpeed / 100, ramp: 0, stop: false } : null;
+  const speed = loop?.monsterRoot?.meanSpeed;
+  const loopSpeed = speed != null && Number.isFinite(speed) && speed > 1e-4 && !loop?.monsterRoot?.error ? speed : null;
+  const stop = phase[1].toLowerCase() === 'stop';
+  const fit = fitMonsterRamp(root.distanceTrack, stop, loopSpeed);
+  return fit ? { speed: fit.referenceSpeed / 100, ramp: fit.transientSeconds, stop } : null;
+}
+
+// Integrate the checker's linear speed ramp and its constant-speed tail.
+export function motionTargetAt(target: MotionTarget, time: number) {
+  const { speed, ramp, stop } = target;
+  if (!ramp) return { speed, displacement: speed * time };
+  const risingSpeed = speed * Math.min(time / ramp, 1);
+  const risingDistance = time < ramp ? risingSpeed * time / 2 : speed * (time - ramp / 2);
+  return stop ? { speed: speed - risingSpeed, displacement: speed * time - risingDistance } : { speed: risingSpeed, displacement: risingDistance };
+}
+
 export type MonsterLoopReference = { stats?: AnimationFbxStats | null; name?: string; error?: 'missing' | 'ambiguous' };
 
 export function evaluateMonsterRules(name: string, stats: AnimationFbxStats | null, reference: MonsterLoopReference = {}): MonsterRuleCheck[] {
@@ -248,8 +271,15 @@ export function evaluateMonsterRules(name: string, stats: AnimationFbxStats | nu
     const canFit = track && track.sourceDt !== null && Number.isFinite(track.sourceDt) && track.sourceDt > 0;
     const speeds = track ? track.distance.slice(1).map((value, i) => (value - track.distance[i]) / track.dt) : [];
     const current = speeds.length ? `${Math.min(...speeds).toFixed(1)}–${Math.max(...speeds).toFixed(1)}cm/s` : '不可读取';
-    if (!loopKnown) add('loop-reference', 'skip', reference.error === 'ambiguous' ? '初始速度：loop资源记录冲突，暂不检查' : reference.error === 'missing' || !reference.name ? '初始速度：未找到loop资源，暂不检查' : '初始速度：loop速度不可读取，暂不检查', 'Initial speed: loop unavailable; skipped');
-    add('ramp', motionMissing || (!fit && canFit) ? 'fail' : !fit ? 'warn' : fit.ok ? 'ok' : 'fail', `整体速度：应为${stop ? '匀减速' : '匀加速'}，当前速度 ${current}`, `${labelEn}: ${current}${fit ? `; distance deviation ${(fit.distanceDeviation * 100).toFixed(1)}%, speed deviation ${(fit.speedDeviation * 100).toFixed(1)}%` : '; insufficient root samples'}`);
+    if (!loopKnown) add('loop-reference', 'skip', reference.error === 'ambiguous' ? '速度衔接：配对循环记录冲突，跳过衔接检查' : reference.error === 'missing' || !reference.name ? '速度衔接：未找到配对循环，跳过衔接检查' : '速度衔接：配对循环速度不可读取，跳过衔接检查', 'Speed continuity: paired loop unavailable; skipped');
+    const basisZh = loopKnown ? '配对循环速度' : '当前动画独立拟合';
+    const basisEn = loopKnown ? 'paired loop speed' : 'fit to the current animation';
+    add('ramp', motionMissing || (!fit && canFit) ? 'fail' : !fit ? 'warn' : fit.speedDeviation <= spec.rampMaxSpeedDeviationRatio ? 'ok' : 'fail',
+      `整体速度：应为${stop ? '匀减速' : '匀加速'}，当前速度 ${current}（${basisZh}${fit ? `，最大速度偏差 ${(fit.speedDeviation * 100).toFixed(1)}%` : ''}）`,
+      `${labelEn}: ${current}; ${basisEn}${fit ? `; speed deviation ${(fit.speedDeviation * 100).toFixed(1)}%` : '; insufficient root samples'}`);
+    add('ramp-distance', motionMissing || (!fit && canFit) ? 'fail' : !fit ? 'warn' : fit.distanceDeviation <= spec.rampMaxDeviationRatio ? 'ok' : 'fail',
+      fit ? `整体位移：最大模型偏差 ${(fit.distanceDeviation * 100).toFixed(1)}%（${basisZh}，允许 ${spec.rampMaxDeviationRatio * 100}%）` : '整体位移：无法拟合起停位移，待核对',
+      fit ? `Displacement deviation ${(fit.distanceDeviation * 100).toFixed(1)}% (${basisEn}, allowed ${spec.rampMaxDeviationRatio * 100}%)` : 'Displacement: no valid start/stop fit');
     if (stop) {
       const deviation = fit && loopKnown ? Math.abs(fit.initialSpeed - loopSpeed) / loopSpeed : null;
       if (loopKnown) add('stop-speed', deviation === null ? 'skip' : deviation <= spec.stopSpeedMatchTolerance ? 'ok' : 'fail', deviation === null ? '停步初速度与循环衔接：尚未核验' : `初始速度：${fit!.initialSpeed.toFixed(1)}cm/s，loop ${loopSpeed!.toFixed(1)}cm/s（偏差 ${(deviation * 100).toFixed(1)}%）`, deviation === null ? 'Stop initial speed continuity: not verified' : `Stop initial ${fit!.initialSpeed.toFixed(1)} cm/s · loop ${loopSpeed!.toFixed(1)} cm/s · deviation ${(deviation * 100).toFixed(1)}% (≤${spec.stopSpeedMatchTolerance * 100}%)`);

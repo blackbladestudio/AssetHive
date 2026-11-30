@@ -65,8 +65,8 @@ function createSharedDerivedCache({ libraryRoot, localRoot, onFailure, canWarm =
     });
   }
 
-  async function readAnimation(sourcePath) {
-    const probe = await source.run("probeAnimationPreview", { sourcePath, root, localDir });
+  async function readAnimation(sourcePath, rigPath) {
+    const probe = await source.run("probeAnimationPreview", { sourcePath, root, localDir, rigPath });
     if (!probe) return null;
     if (probe.path) {
       publishAnimation(probe.key, probe.path);
@@ -102,17 +102,18 @@ function createSharedDerivedCache({ libraryRoot, localRoot, onFailure, canWarm =
       void task.finally(() => pending.delete(sourcePath));
       return task;
     },
-    animationPreview(sourcePath) {
+    animationPreview(sourcePath, rigPath = "") {
       foregroundAt = Date.now();
       const resolvedPath = path.resolve(sourcePath);
-      const pendingRead = animationReads.get(resolvedPath);
+      const requestKey = JSON.stringify([resolvedPath, rigPath]);
+      const pendingRead = animationReads.get(requestKey);
       if (pendingRead) return pendingRead;
-      const task = readAnimation(resolvedPath).finally(() => animationReads.delete(resolvedPath));
-      animationReads.set(resolvedPath, task);
+      const task = readAnimation(resolvedPath, rigPath).finally(() => animationReads.delete(requestKey));
+      animationReads.set(requestKey, task);
       return task;
     },
-    async saveAnimationPreview(sourcePath, key, bytes) {
-      const probe = await source.run("probeAnimationPreview", { sourcePath, root, localDir });
+    async saveAnimationPreview(sourcePath, key, bytes, rigPath = "") {
+      const probe = await source.run("probeAnimationPreview", { sourcePath, root, localDir, rigPath });
       if (!probe || probe.key !== key) return null;
       const file = probe.path || await source.run("saveAnimationPreview", { directory: localDir, key, bytes });
       if (file) publishAnimation(key, file);

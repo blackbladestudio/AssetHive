@@ -128,6 +128,7 @@ export type ImportFormState = {
   tagsText: string;
   zionTags: string[];
   animationAffiliation: string;
+  animationImportBatchId?: string;
   animationLabelsText: string;
   animationMotionContext?: string;
   animationGait?: string;
@@ -136,6 +137,8 @@ export type ImportFormState = {
   animationPlanningSourceName?: string;
   animationGameTag: AnimationGameTag | null;
   animationGameTagManual?: boolean;
+  animationAffiliationManual?: boolean;
+  animationAffiliationBeforeHeroGuess?: string;
   characterFields: CharacterImportFields;
   characterPackageFiles: string[];
   characterLodConfirmation?: string;

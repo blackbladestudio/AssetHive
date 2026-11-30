@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld("arkhive", {
   searchAssets: (query) => ipcRenderer.invoke("assets:search", query),
   pickAssetFolder: (options) => ipcRenderer.invoke("assets:pickFolder", options),
   pickAssetImage: () => ipcRenderer.invoke("assets:pickImage"),
+  pickAnimationImportFiles: () => ipcRenderer.invoke("animation:pickImportFiles"),
   pickAssetFile: (kind) => ipcRenderer.invoke("assets:pickFile", kind),
   pickCharacterUpdateFiles: () => ipcRenderer.invoke("character:pickUpdateFiles"),
   materializeDroppedFile: (payload) => ipcRenderer.invoke("assets:materializeDroppedFile", payload),

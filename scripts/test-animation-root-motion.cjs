@@ -57,3 +57,30 @@ test("stationary root yields zero speed and displacement", () => {
   assert.ok(data.maxSpeed < 1e-10);
   assert.ok(data.maxDisplacement < 1e-10);
 });
+
+test("animation-only FBX root groups retain their trajectory without a skeletal mesh", () => {
+  const visual = new THREE.Group();
+  visual.scale.setScalar(0.01);
+  const root = new THREE.Group();
+  root.name = "root";
+  visual.add(root);
+  const clip = new THREE.AnimationClip("Walk", 1, [new THREE.VectorKeyframeTrack("root.position", [0, 1], [0, 0, 0, 32, 0, 0])]);
+  const mixer = new THREE.AnimationMixer(visual);
+  assert.equal(findRootMotionBone(visual, clip), root);
+  const motion = analyzeRootMotion(mixer, mixer.clipAction(clip), root, visual);
+  assert.ok(Math.abs(motion.distance - 0.32) < 1e-6);
+});
+
+test("rotation-only turn draws a heading arc while travel stays zero", () => {
+  const { root, visual } = fixture();
+  const clip = new THREE.AnimationClip("Turn", 1, [
+    new THREE.QuaternionKeyframeTrack("root.quaternion", [0, 1], [0, 0, 0, 1, 0, 1, 0, 0])
+  ]);
+  assert.equal(findRootMotionBone(visual, clip), root);
+  const mixer = new THREE.AnimationMixer(visual);
+  const data = analyzeRootMotion(mixer, mixer.clipAction(clip), root, visual);
+  assert.equal(data.distance, 0);
+  const dots = moduleShim.exports.rootTrajectoryDots(data, 2);
+  assert.ok(dots.length > 10);
+  assert.ok(dots.some(point => point.x > 0.5));
+});

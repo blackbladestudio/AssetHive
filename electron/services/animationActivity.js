@@ -69,4 +69,18 @@ async function getAnimationUnrealStatus(asset, options, client) {
   return { state: compareAnimationVersion(receipt, sourceHash, engine), projectPath, targetPath, at: receipt.at, message: engine?.error || (engine?.dirty ? 'UE 动画存在未保存修改' : !receipt.sourceHash || !receipt.savedHash ? '已有发送记录；缺少发送时的版本指纹，重新发送后可建立比较基准' : '') };
 }
 
-module.exports = { animationExportReceipt, recordAnimationExport, persistAnimationExport, fileHash, compareAnimationVersion, getAnimationUnrealStatus };
+async function writeAnimationSendLog(directory, projectPath, assets, result) {
+  const at = new Date().toISOString();
+  const entries = new Map((result.animationResult?.entries || []).map(row => [row.key, row]));
+  const log = {
+    at, projectPath: result.animationResult?.projectPath || projectPath, ok: result.ok, message: result.message,
+    assets: assets.map(asset => ({ id: asset.id, name: asset.name, sourcePath: animationFbxPath(asset),
+      ...(entries.get(asset.id) || { status: "unconfirmed", message: result.message }) }))
+  };
+  await fs.promises.mkdir(directory, { recursive: true });
+  const file = require("node:path").join(directory, at.replace(/:/g, "-") + "-" + crypto.randomUUID() + ".log");
+  await fs.promises.writeFile(file, JSON.stringify(log, null, 2) + "\n", { flag: "wx" });
+  return file;
+}
+
+module.exports = { writeAnimationSendLog, animationExportReceipt, recordAnimationExport, persistAnimationExport, fileHash, compareAnimationVersion, getAnimationUnrealStatus };

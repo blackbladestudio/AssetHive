@@ -4,7 +4,7 @@ import type { AssetRecord } from '../types';
 import { animationArchiveLocation, animationCharacterKey } from '../../shared/animationUnrealExport.mjs';
 import { DialogCloseButton } from './DialogCloseButton';
 
-type Operation = { at?: string; action?: string; status?: string; sourcePath?: string; projectPath?: string; targetPath?: string; message?: string };
+type Operation = { actor?: { host?: string; user?: string }; at?: string; action?: string; status?: string; sourcePath?: string; projectPath?: string; targetPath?: string; message?: string };
 
 export function AnimationAssetActivity({ asset, projectPath, t }: {
   asset: AssetRecord; projectPath: string; t: (zh: string, en: string) => string;
@@ -41,6 +41,7 @@ export function AnimationAssetActivity({ asset, projectPath, t }: {
         <header className="dialog-heading"><h3>{t('更新历史', 'Update history')} · {asset.name}</h3><DialogCloseButton onClick={() => setHistoryOpen(false)} label={t('关闭', 'Close')} /></header>
       <div className="character-history-list">{history.length ? history.map((entry, index) => <details key={`${entry.at}:${index}`} className={`character-history-entry animation-operation-entry${entry.action === 'export' ? ' is-send' : ''}`}>
         <summary><span>{action(entry)}</span><time>{time(entry.at)}</time></summary>
+        {entry.action !== 'export' && <small>{t('来源电脑', 'Source computer')} · {entry.actor?.host || t('未记录', 'Not recorded')}{entry.actor?.user && ' / ' + entry.actor.user}</small>}
         {entry.sourcePath && <code>{entry.sourcePath}</code>}{entry.projectPath && <code>{entry.projectPath}</code>}{entry.targetPath && <code>{entry.targetPath}</code>}
         {entry.message && <small>{entry.message}</small>}
       </details>) : <small>{t('暂无操作记录', 'No operation records available.')}</small>}</div>

@@ -65,6 +65,17 @@ export function syncAnimationGameTag(form, options) {
   if (form.assetType !== 'animation' || form.animationGameTagManual === true) return form;
   // 旧草稿的已有选择按手选保留；新自动匹配可随名称刷新，歧义时交给用户选择。
   if (form.animationGameTagManual === undefined && form.animationGameTag) return { ...form, animationGameTagManual: true };
+  if (!form.animationAffiliationManual) {
+    const token = /^AS_([A-Za-z0-9]+)(?:_|$)/i.exec(form.assetName)?.[1]?.toLowerCase();
+    const isMonster = token && options.monsters?.some(row => row.id.toLowerCase().replace(/^monster_/, '') === token);
+    const isHero = token && options.heroWeapons?.includes(token.replace(/\d+$/, ''));
+    const affiliation = isMonster ? '怪物' : isHero ? '主角' : '';
+    if (affiliation && affiliation !== form.animationAffiliation) {
+      form = { ...form, animationAffiliationBeforeHeroGuess: form.animationAffiliationBeforeHeroGuess ?? form.animationAffiliation, animationAffiliation: affiliation };
+    } else if (!affiliation && form.animationAffiliationBeforeHeroGuess !== undefined) {
+      form = { ...form, animationAffiliation: form.animationAffiliationBeforeHeroGuess, animationAffiliationBeforeHeroGuess: undefined };
+    }
+  }
   const kind = animationGameTagKind(form.animationAffiliation);
   const inferred = inferAnimationGameTag(form.assetName, form.animationAffiliation, kind === 'weapon' ? options.weapons : options.monsters) || null;
   if (form.animationGameTagManual === false && JSON.stringify(form.animationGameTag) === JSON.stringify(inferred)) return form;

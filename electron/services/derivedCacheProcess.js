@@ -255,13 +255,16 @@ async function animationPreviewBytes(file) {
   return isAnimationPreviewVideo(bytes) ? bytes : null;
 }
 
-async function probeAnimationPreview({ sourcePath, root, localDir }) {
+async function probeAnimationPreview({ sourcePath, root, localDir, rigPath }) {
   const relative = relativeToRoot(root, sourcePath);
   if (!relative || !isAnimationLibraryPath(relative) || !/\.fbx$/i.test(relative)) return null;
   const stat = await fs.stat(sourcePath).catch(() => null);
   if (!stat?.isFile()) return null;
+  const rig = rigPath ? await fs.stat(rigPath).catch(() => null) : null;
+  if (rigPath && !rig?.isFile()) return null;
   const key = createHash("sha256").update(JSON.stringify([
-    "animation-webm-v4", relative.toLowerCase(), stat.size, stat.mtimeMs
+    "animation-webm-v5", relative.toLowerCase(), stat.size, stat.mtimeMs,
+    rigPath ? path.normalize(rigPath).toLowerCase() : "", rig?.size, rig?.mtimeMs
   ])).digest("hex");
   const localFile = animationPreviewFile(localDir, key);
   return { key, path: await animationPreviewBytes(localFile) ? localFile : "" };

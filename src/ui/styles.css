@@ -338,7 +338,7 @@ select {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 0 24px;
+  padding: 0 8px 0 24px;
   background: var(--bg-header);
   z-index: 2
 }
@@ -3430,6 +3430,22 @@ select {
   line-height: 1;
 }
 
+.animation-preview-detail-toolbar {
+  left: 30px;
+  right: 10px;
+}
+.animation-preview-detail-toolbar input[type="range"] {
+  flex: 1;
+  min-width: 36px;
+  pointer-events: auto;
+  accent-color: #53a8ff;
+}
+.animation-preview-detail-toolbar .animation-root-readout {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+}
+
 .animation-preview-clip {
   color: #4a4a4a;
   font-size: 11px;
@@ -5553,7 +5569,12 @@ select {
 }
 
 .required-asterisk { color: #f06b72; margin-left: 4px; font-weight: 700; }
-.animation-detail-panel .preview-main { margin-bottom: 8px; }
+.animation-detail-panel .preview-main { margin-bottom: 8px; height: var(--animation-preview-height, auto); }
+.animation-preview-resize {
+  position: absolute; left: 0; bottom: 0; z-index: 4; border: 0; border-radius: 0 5px 0 0;
+  width: 26px; height: 26px; background: #26343ad9; color: white; font-size: 17px;
+  cursor: nesw-resize; touch-action: none;
+}
 .right-panel .animation-detail-heading { align-items: flex-start; margin: 14px 0 10px; gap: 8px; }
 .right-panel .animation-detail-heading h2 { min-width: 0; font-size: 14px; line-height: 1.55; letter-spacing: 0; text-transform: none; }
 .right-panel .animation-detail-heading .detail-asset-name { display: block; overflow-wrap: anywhere; white-space: normal; text-overflow: clip; text-transform: none; user-select: text; }
@@ -5568,12 +5589,13 @@ select {
 .animation-root-chart text { font-size: 9px; fill: var(--text-2); font-variant-numeric: tabular-nums; }
 .animation-chart-grid { stroke: var(--line-1); stroke-width: .6; }
 .animation-chart-playhead { stroke: var(--text-2); stroke-dasharray: 3 3; stroke-width: 1; }
-.root-displacement-curve, .root-speed-curve { fill: none; stroke-width: 1.6; stroke-linejoin: round; }
-.root-displacement-curve { stroke: #63b4f6; }
-.root-speed-curve { stroke: #efbd63; }
-.root-displacement-color, .animation-root-chart text.root-displacement-color { color: #63b4f6; fill: #63b4f6; }
-.root-speed-color, .animation-root-chart text.root-speed-color { color: #efbd63; fill: #efbd63; }
-.animation-curve-visibility { display: flex; justify-content: center; gap: 20px; margin: 6px 0 10px; }
+.animation-root-chart polyline { fill: none; stroke-width: 1.6; stroke-linejoin: round; }
+.root-displacement-curve, .root-target-displacement-curve { stroke: #63b4f6; }
+.root-speed-curve, .root-target-speed-curve { stroke: #efbd63; }
+.root-displacement-color, .root-target-displacement-color, .animation-root-chart text.root-displacement-color { color: #63b4f6; fill: #63b4f6; }
+.root-speed-color, .root-target-speed-color, .animation-root-chart text.root-speed-color { color: #efbd63; fill: #efbd63; }
+.root-target-speed-curve, .root-target-displacement-curve { stroke-dasharray: 4 2; }
+.animation-curve-visibility { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 6px; margin: 6px 0 10px; }
 .animation-curve-visibility button { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; background: transparent; border: 0; padding: 4px; cursor: pointer; }
 .animation-curve-visibility button[aria-pressed="false"] { opacity: .5; }
 .animation-motion-seek { display: block; width: 100%; accent-color: var(--accent); }

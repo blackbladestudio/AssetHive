@@ -91,7 +91,7 @@ const FUNCTIONS = [
   "resolveAnimationAffiliationValue",
   "withAnimationTypeFields"
 ];
-const CONSTANTS = ["importDuplicateCheckEnabled", "IMPORT_TEXTURE_MAX_RESOLUTION_PIXELS", "subCategoryOptionsByAssetType", "textureTypeOptions", "textureTypeAbbreviations", "standardAssetTagsByAssetType", "standardAssetTagAssetTypeByTag", "standardAssetTagSearchAliases", "assetTypeFolderAliases", "DEFAULT_ANIMATION_SKELETON_PATH", "ANIMATION_TYPE_OPTIONS", "ANIMATION_TYPE_SET", "ANIMATION_AFFILIATION_OPTIONS", "ANIMATION_AFFILIATION_SET"];
+const CONSTANTS = ["importDuplicateCheckEnabled", "IMPORT_TEXTURE_MAX_RESOLUTION_PIXELS", "subCategoryOptionsByAssetType", "textureTypeOptions", "textureTypeAbbreviations", "standardAssetTagsByAssetType", "standardAssetTagAssetTypeByTag", "standardAssetTagSearchAliases", "assetTypeFolderAliases", "ANIMATION_TYPE_OPTIONS", "ANIMATION_TYPE_SET", "ANIMATION_AFFILIATION_OPTIONS", "ANIMATION_AFFILIATION_SET"];
 
 const appSource = path.join(__dirname, "../src/ui/App.tsx");
 const parsed = ts.createSourceFile("App.tsx", fs.readFileSync(appSource, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -130,6 +130,7 @@ function buildScope(files, options = {}) {
   const heroRules = require("../shared/heroPackageRules.mjs");
   const scope = {
     ...require('../shared/maskMaterials.mjs'),
+    DEFAULT_ANIMATION_SKELETON_PATH: require("../shared/animationPreviewRig.mjs").DEFAULT_ANIMATION_SKELETON_PATH,
     animationImportRules: require('../shared/animation-import-rules.json'),
     settings: {},
     isAnimationAssetImportType: type => type === 'animation',

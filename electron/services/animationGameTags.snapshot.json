@@ -1,5 +1,6 @@
 {
   "generatedFrom": "ZionGame DT_WeaponCategoryConfig / DT_MonsterPrototype",
+  "heroWeapons": ["unarm", "sword", "greataxe", "jade", "bow", "spear", "longsword", "shieldaxe"],
   "weapons": [
     {
       "kind": "weapon",

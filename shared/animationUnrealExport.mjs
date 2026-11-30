@@ -32,6 +32,15 @@ export function normalizeUnrealFolder(value) {
   return folder.split('/').slice(2).every(segment => SEGMENT.test(segment)) ? folder : '';
 }
 
+// UE's Copy Reference includes the class and the object name. Import jobs
+// already accept long package names; strip only a matching Skeleton reference.
+function skeletonPackage(value) {
+  const input = String(value ?? '').trim();
+  const path = /^(?:\/Script\/Engine\.)?Skeleton'([^']+)'$/.exec(input)?.[1] ?? input;
+  const parts = /^(.+)\.([A-Za-z0-9_-]+)$/.exec(path);
+  return parts && parts[1].split('/').at(-1) === parts[2] ? parts[1] : path;
+}
+
 export function animationArchiveLocation(fbxPath, libraryRoot = '') {
   const file = slashes(fbxPath);
   if (!/\.fbx$/i.test(file) || file.split('/').some(part => part === '.' || part === '..')) return null;
@@ -108,7 +117,7 @@ export function planAnimationExport(items, options = {}, libraryRoot = '') {
   return items.map(item => {
     const location = animationArchiveLocation(item.fbxPath, libraryRoot);
     const characterKey = animationCharacterKey(location);
-    const skeletonPath = String(settings.skeletons[characterKey] ?? defaultAnimationSkeleton(item.affiliation, location)).trim();
+    const skeletonPath = skeletonPackage(settings.skeletons[characterKey] ?? defaultAnimationSkeleton(item.affiliation, location));
     const row = { assetId: item.assetId, name: location?.stem || item.name, characterKey, sourcePath: item.fbxPath, targetPath: '', skeletonPath, error: '' };
     const folder = settings.targetFolders ? normalizeUnrealFolder(settings.targetFolders[animationDestinationKey(location)]) : root;
     if (!folder) return { ...row, error: '请选择 UE 目标目录，需以 /Game 开头，且只包含字母、数字、下划线或连字符' };
