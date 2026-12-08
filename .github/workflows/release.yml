@@ -46,9 +46,27 @@ jobs:
               $expected = @('Windows.msi','Windows-setup.exe','setup-win64.exe') | ForEach-Object { "AssetHive-$($manifest.version)-$_" }
               if ($manifest.assets.Count -ne 3) { throw 'Expected three installers' }
               if (@($manifest.assets.name | Sort-Object -Unique).Count -ne 3) { throw 'Duplicate installer names' }
+              $published = $null
+              try {
+                $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG" -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
+                if (-not $release.draft) {
+                  if ($release.prerelease -or $release.tag_name -ne $env:RELEASE_TAG) { throw 'Unexpected published release' }
+                  $published = $release
+                }
+              } catch {
+                if ([int]$_.Exception.Response.StatusCode -ne 404) { throw }
+              }
               foreach ($asset in $manifest.assets) {
                 if ($asset.name -notin $expected -or $asset.size -lt 1MB -or $asset.sha256 -notmatch '^[0-9a-f]{64}$') { throw 'Invalid installer manifest' }
-                if (-not (Select-String -LiteralPath SHA256SUMS -SimpleMatch "$($asset.sha256)  $($asset.name)" -Quiet)) { throw 'Checksum manifest mismatch' }
+                if ($published) {
+                  $installer = @($published.assets | Where-Object name -eq $asset.name)
+                  $checksum = @($published.assets | Where-Object name -eq "$($asset.name).sha256")
+                  if ($installer.Count -ne 1 -or $checksum.Count -ne 1) { throw 'Missing published installer/checksum pair' }
+                  if ($installer[0].state -ne 'uploaded' -or $checksum[0].state -ne 'uploaded' -or $installer[0].size -ne $asset.size -or $installer[0].digest -ne "sha256:$($asset.sha256)") { throw 'Published installer mismatch' }
+                  $checksumText = (Invoke-WebRequest -UseBasicParsing -Uri $checksum[0].browser_download_url).Content
+                  if ($checksumText -is [byte[]]) { $checksumText = [Text.Encoding]::UTF8.GetString($checksumText) }
+                  if ($checksumText.Trim() -cne "$($asset.sha256)  $($asset.name)") { throw 'Published checksum mismatch' }
+                } elseif (-not (Select-String -LiteralPath SHA256SUMS -SimpleMatch "$($asset.sha256)  $($asset.name)" -Quiet)) { throw 'Checksum manifest mismatch' }
               }
               "publish_needed=false" >> $env:GITHUB_OUTPUT
               Write-Host 'Installer-only release manifest verified; publishing uses prebuilt verified installers.'
