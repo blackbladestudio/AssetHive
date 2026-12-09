@@ -1,3 +1,1 @@
-- Surface 导出新增 4K，2K 与 4K 使用 VT 材质，1K 保留普通纹理版本。
-- Surface 新增可选 3D Assets 版本，使用对应材质及 D／N／ORM 纹理，并与原版本分目录保存。
-- Nanite Foliage 支持可选 UCX 碰撞替代模型的入库、编辑与导出。
+动画模块更新显示和导入猜测
