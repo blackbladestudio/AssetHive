@@ -1,22 +1,22 @@
 {
-  "version": "2.3.60",
+  "version": "2.3.61",
   "distribution": "installers-only",
-  "sourceCommit": "19409caa2c770448b08c3d5a5f89e1fe39d321d7",
+  "sourceCommit": "bf043ae6976859b4c7ceb0b97cd543e7710251a1",
   "assets": [
     {
-      "name": "AssetHive-2.3.60-Windows.msi",
-      "size": 230604800,
-      "sha256": "9803a5145137b70579de5d53472e4e2541b182b94ff3491539682d43eb4bdbf9"
+      "name": "AssetHive-2.3.61-Windows.msi",
+      "size": 230633472,
+      "sha256": "aba60420673f96467f0be4de0ad267a0d3ce61a69fc335cb2d58d7340b87b3c3"
     },
     {
-      "name": "AssetHive-2.3.60-Windows-setup.exe",
-      "size": 232894632,
-      "sha256": "9eb588e9a205f588da7e10db2de93d5b85d306831fbfa2278c8b590c9ed979b5"
+      "name": "AssetHive-2.3.61-Windows-setup.exe",
+      "size": 232923269,
+      "sha256": "2bbf0d21650aa9c161b516e54ad7d98f9501226de152459a8f5087e293d57627"
     },
     {
-      "name": "AssetHive-2.3.60-setup-win64.exe",
-      "size": 238185466,
-      "sha256": "cf439c6643f3231817a442171c3085682917731930e22a90ff85e68665c7ea30"
+      "name": "AssetHive-2.3.61-setup-win64.exe",
+      "size": 238213751,
+      "sha256": "6f08f0f3987b4d0b895eaf5336632611572078d370cf769b7022beb3fdcf9def"
     }
   ]
 }
